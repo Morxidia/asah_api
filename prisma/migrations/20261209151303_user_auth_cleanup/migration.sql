@@ -1,0 +1,12 @@
+/*
+  Warnings:
+
+  - You are about to drop the column `pinHash` on the `User` table. All the data in the column will be lost.
+  - Made the column `username` on table `User` required. This step will fail if there are existing NULL values in that column.
+  - Made the column `passwordHash` on table `User` required. This step will fail if there are existing NULL values in that column.
+
+*/
+-- AlterTable
+ALTER TABLE "User" DROP COLUMN "pinHash",
+ALTER COLUMN "username" SET NOT NULL,
+ALTER COLUMN "passwordHash" SET NOT NULL;
