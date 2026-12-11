@@ -9,7 +9,7 @@ RUN npm ci
 COPY prisma.config.ts tsconfig.json ./
 COPY src ./src
 
-ENV PORT=8888
-EXPOSE 8888
+ENV PORT=3010
+EXPOSE 3010
 
 CMD ["npm", "start"]

@@ -21,11 +21,11 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "8888:8888"
+      - "3010:3010"
     environment:
       DATABASE_URL: "postgresql://sultaf:sultaf_password@db:5432/sultaf_db"
       JWT_SECRET: "${JWT_SECRET:-dev_jwt_secret_change_me}"
-      PORT: "8888"
+      PORT: "3010"
 
 volumes:
   pgdata:
