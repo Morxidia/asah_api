@@ -1,0 +1,120 @@
+# Sultaf Inventory API
+
+REST API for kitchen inventory, suppliers, purchasing, stock usage, and checklists. Built with Node.js (native TypeScript), Prisma, and PostgreSQL.
+
+## Docker
+
+Build the image:
+```bash
+docker build -t sultaf-api .
+```
+
+Run the container (pass your PostgreSQL `DATABASE_URL` and `JWT_SECRET`):
+```bash
+docker run --rm -p 8888:8888 \
+  -e DATABASE_URL="postgresql://USER:PASSWORD@HOST:PORT/DATABASE" \
+  -e JWT_SECRET="replace_with_a_random_secret" \
+  sultaf-api
+```
+
+Or using your local `.env` file:
+```bash
+docker run --rm -p 8888:8888 --env-file .env sultaf-api
+```
+
+Run database migrations inside the container if needed:
+```bash
+docker run --rm --env-file .env sultaf-api npx prisma migrate deploy
+```
+
+---
+
+## Authentication
+
+All `/api/*` endpoints except `GET /api/health` and `POST /api/auth/login` require a Bearer JWT (valid for 8 hours):
+
+```http
+Authorization: Bearer <token>
+```
+
+Roles: `KOKI`, `LOGISTIK`, `MANAJEMEN`.
+
+### `GET /api/health` (Public)
+Returns `{ "ok": true }`.
+
+### `POST /api/auth/login` (Public)
+```json
+{
+  "username": "admin",
+  "password": "secret"
+}
+```
+Returns `{ "token": "...", "user": { "id": 1, "nama": "...", "username": "...", "role": "MANAJEMEN" } }`. Locks account for 15 minutes after 5 failed attempts.
+
+### `GET /api/auth/me` (All roles)
+Returns `{ "user": { "id", "nama", "username", "role" } }`.
+
+---
+
+## Endpoints
+
+### Master Bahan (`/api/barang`)
+
+| Method | Path | Roles | Body / Notes |
+|--------|------|-------|--------------|
+| `GET` | `/api/barang` | All | List all items with linked suppliers |
+| `POST` | `/api/barang` | `MANAJEMEN` | `{ nama, jenis, stock (>=0), min_stok (>0), satuan, toko_ids: number[] }` |
+| `PUT` | `/api/barang/:id/toko` | `MANAJEMEN` | `{ toko_ids: number[] }` — replaces supplier list for item |
+
+### Supplier (`/api/toko`)
+
+| Method | Path | Roles | Body / Notes |
+|--------|------|-------|--------------|
+| `GET` | `/api/toko` | All | List all suppliers |
+| `POST` | `/api/toko` | `MANAJEMEN` | `{ nama, alamat?, linkToko? }` |
+| `PUT` | `/api/toko/:id` | `MANAJEMEN` | `{ nama, alamat?, linkToko? }` |
+| `POST` | `/api/toko/:id/barang` | `MANAJEMEN` | `{ id_barang: number }` — link item to supplier |
+| `DELETE` | `/api/toko/:id/barang/:barangId` | `MANAJEMEN` | Unlink item from supplier |
+
+### Pesanan Belanja (`/api/pesanan`)
+
+| Method | Path | Roles | Body / Notes |
+|--------|------|-------|--------------|
+| `GET` | `/api/pesanan` | All | List purchase orders |
+| `POST` | `/api/pesanan` | `KOKI`, `MANAJEMEN` | `{ id_toko?, tanggal? ("YYYY-MM-DD"), catatan?, items: [{ id_barang, id_toko?, jumlah (>0), estimasi_harga_satuan? }] }` |
+| `POST` | `/api/pesanan/auto-low-stock` | `KOKI`, `MANAJEMEN` | Auto-creates order for items where `stokTotal <= stokMinimum` |
+| `PATCH` | `/api/pesanan/:id/items/:barangId/check` | `LOGISTIK` | Toggles `is_checked` on an order item |
+
+### Barang Masuk (`/api/barang-masuk`)
+
+| Method | Path | Roles | Body / Notes |
+|--------|------|-------|--------------|
+| `GET` | `/api/barang-masuk` | `LOGISTIK`, `MANAJEMEN` | List restock receipts |
+| `POST` | `/api/barang-masuk` | `LOGISTIK`, `MANAJEMEN` | `{ id_pesanan?, id_toko?, tanggal? ("YYYY-MM-DD"), catatan?, items: [{ id_barang, id_toko?, jumlah (>0), harga_dibayar? }] }`. Increments `stokTotal`, records `IN` movement, and marks `id_pesanan` as `SELESAI` if provided |
+
+### Checklist (`/api/checklist`)
+
+| Method | Path | Roles | Body / Notes |
+|--------|------|-------|--------------|
+| `GET` | `/api/checklist` | `LOGISTIK`, `MANAJEMEN` | List checklist items |
+| `POST` | `/api/checklist` | `LOGISTIK` | `{ teks: string }` |
+| `PATCH` | `/api/checklist/:id/toggle` | `LOGISTIK` | Toggles `selesai` |
+
+### Stok Harian (`/api/barang-digunakan`)
+
+| Method | Path | Roles | Body / Notes |
+|--------|------|-------|--------------|
+| `GET` | `/api/barang-digunakan` | `KOKI`, `MANAJEMEN` | List kitchen usage records |
+| `POST` | `/api/barang-digunakan` | `KOKI`, `MANAJEMEN` | `{ tanggal? ("YYYY-MM-DD"), catatan?, items: [{ id_barang, jumlah (>0) }] }`. Decrements `stokTotal` and records `OUT` movement |
+
+### Chat (`/api/chat`)
+
+| Method | Path | Roles | Body / Notes |
+|--------|------|-------|--------------|
+| `POST` | `/api/chat` | `KOKI`, `MANAJEMEN` | `{ pesan: string }` — queries DB for low-stock/order info |
+
+---
+
+## Errors
+
+Errors return JSON `{ "error": "..." }` with standard HTTP status codes (`400`, `401`, `403`, `404`, `409`, `413`, `423`, `500`).
