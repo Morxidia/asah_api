@@ -1,4 +1,5 @@
 
+import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import jwt from 'jsonwebtoken'
 import { prisma } from './prisma.ts'
@@ -15,47 +16,72 @@ type JwtPayload = {
   userId: number
 }
 
+function verifyApiKey(provided: string, configured: string | undefined): number {
+  if (!configured) {
+    throw new HttpError(401, 'API key tidak valid')
+  }
+
+  const a = Buffer.from(provided.trim())
+  const b = Buffer.from(configured)
+
+  if (a.length === 0 || a.length !== b.length || !timingSafeEqual(a, b)) {
+    throw new HttpError(401, 'API key tidak valid')
+  }
+
+  const userId = Number(process.env.API_KEY_USER_ID ?? 1)
+  if (!Number.isInteger(userId) || userId <= 0) {
+    throw new HttpError(500, 'Konfigurasi API_KEY_USER_ID tidak valid')
+  }
+
+  return userId
+}
+
 export async function authenticate(
   req: IncomingMessage
 ): Promise<AuthUser> {
-  const authorization = req.headers.authorization
+  const apiKeyHeader = req.headers['x-api-key']
+  let userId: number
 
-  if (!authorization?.startsWith('Bearer ')) {
-    throw new HttpError(401, 'Silakan login terlebih dahulu')
-  }
+  if (typeof apiKeyHeader === 'string') {
+    userId = verifyApiKey(apiKeyHeader, process.env.API_KEY)
+  } else {
+    const authorization = req.headers.authorization
 
-  const token = authorization.slice(7).trim()
-
-  if (!token) {
-    throw new HttpError(401, 'Token tidak ditemukan')
-  }
-
-  const secret = process.env.JWT_SECRET
-
-  if (!secret) {
-    throw new HttpError(500, 'Konfigurasi JWT_SECRET belum tersedia')
-  }
-
-  let payload: JwtPayload
-
-  try {
-    const decoded = jwt.verify(token, secret)
-
-    if (
-      typeof decoded === 'string' ||
-      typeof decoded.userId !== 'number'
-    ) {
-      throw new Error('Payload token tidak valid')
+    if (!authorization?.startsWith('Bearer ')) {
+      throw new HttpError(401, 'Silakan login terlebih dahulu')
     }
 
-    payload = decoded as JwtPayload
-  } catch {
-    throw new HttpError(401, 'Token tidak valid atau sudah kedaluwarsa')
+    const token = authorization.slice(7).trim()
+
+    if (!token) {
+      throw new HttpError(401, 'Token tidak ditemukan')
+    }
+
+    const secret = process.env.JWT_SECRET
+
+    if (!secret) {
+      throw new HttpError(500, 'Konfigurasi JWT_SECRET belum tersedia')
+    }
+
+    try {
+      const decoded = jwt.verify(token, secret)
+
+      if (
+        typeof decoded === 'string' ||
+        typeof decoded.userId !== 'number'
+      ) {
+        throw new Error('Payload token tidak valid')
+      }
+
+      userId = (decoded as JwtPayload).userId
+    } catch {
+      throw new HttpError(401, 'Token tidak valid atau sudah kedaluwarsa')
+    }
   }
 
   const user = await prisma.user.findFirst({
     where: {
-      id: payload.userId,
+      id: userId,
       aktif: true,
     },
     select: {

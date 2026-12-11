@@ -4,22 +4,32 @@ REST API for kitchen inventory, suppliers, purchasing, stock usage, and checklis
 
 ## Docker
 
+### With Docker Compose (API + PostgreSQL on port `3010`)
+```bash
+docker compose up -d --build
+docker compose exec api npx prisma migrate deploy
+```
+
+### Standalone Container
 Build the image:
 ```bash
 docker build -t sultaf-api .
 ```
 
-Run the container (pass your PostgreSQL `DATABASE_URL` and `JWT_SECRET`):
+Run the container (pass your PostgreSQL `DATABASE_URL`, `JWT_SECRET`, and `PORT=3010`):
 ```bash
-docker run --rm -p 8888:8888 \
+docker run --rm -p 3010:3010 \
+  -e PORT=3010 \
   -e DATABASE_URL="postgresql://USER:PASSWORD@HOST:PORT/DATABASE" \
   -e JWT_SECRET="replace_with_a_random_secret" \
+  -e API_KEY="replace_with_a_random_api_key" \
+  -e API_KEY_USER_ID=1 \
   sultaf-api
 ```
 
-Or using your local `.env` file:
+Or using your `.env` file (ensure `PORT=3010` is set in `.env`):
 ```bash
-docker run --rm -p 8888:8888 --env-file .env sultaf-api
+docker run --rm -p 3010:3010 --env-file .env sultaf-api
 ```
 
 Run database migrations inside the container if needed:
@@ -31,10 +41,26 @@ docker run --rm --env-file .env sultaf-api npx prisma migrate deploy
 
 ## Authentication
 
-All `/api/*` endpoints except `GET /api/health` and `POST /api/auth/login` require a Bearer JWT (valid for 8 hours):
+All `/api/*` endpoints except `GET /api/health` and `POST /api/auth/login` accept **either** a Bearer JWT or a static API key:
 
+### 1. Bearer JWT (Frontend / Users)
+Log in via `POST /api/auth/login` to get an 8-hour JWT, then send:
 ```http
 Authorization: Bearer <token>
+```
+
+### 2. Static API Key (Backend-to-Backend)
+Set `API_KEY` and `API_KEY_USER_ID` (defaults to `1`, must be an active `User` in the DB) in `.env`, then send:
+```http
+X-API-Key: <API_KEY>
+```
+Generate a key with:
+```bash
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+Example:
+```bash
+curl -H "X-API-Key: <API_KEY>" http://localhost:3010/api/auth/me
 ```
 
 Roles: `KOKI`, `LOGISTIK`, `MANAJEMEN`.
