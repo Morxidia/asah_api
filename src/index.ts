@@ -269,7 +269,7 @@ const userId = authUser.id
       (await handleFlow(method, segments, req, res, userId)) ||
       (await handleKitchen(method, segments, req, res, userId)) ||
       (await handleChecklist(method, segments, req, res)) ||
-      (await handleChat(method, segments, req, res))
+      (await handleChat(method, segments, req, res, userId))
 
     if (!handled) {
       throw new HttpError(

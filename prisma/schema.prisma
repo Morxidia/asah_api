@@ -182,9 +182,36 @@ model Toko {
   nama         String
   alamat       String?
   linkToko     String?
+  publicId     String?       @unique
+  profilPublik Json?
+  ratingPublik Decimal?      @db.Decimal(3, 2)
+  jumlahPenilaian Int?
+  urlRating    String?
+  tanggalAkses DateTime?
+  statusVerifikasi String   @default("OPERATIONAL")
+  nlpRingkasan Json?
+  llmRingkasan Json?
+  UlasanPublik SupplierReview[]
   BahanToko    BahanToko[]
   Restock      Restock[]
   PesananItems PesananItem[]
+}
+
+model SupplierReview {
+  id String @id
+  tokoId Int
+  sourceUrl String
+  sourceReviewRef String
+  textKind String
+  text String
+  sourceDate DateTime?
+  accessedAt DateTime
+  annotatedAspect String
+  annotatedSentiment String
+  nlpPrediction Json
+  Toko Toko @relation(fields: [tokoId], references: [id])
+
+  @@index([tokoId])
 }
 
 model User {

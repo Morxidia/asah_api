@@ -6,3 +6,5 @@ services:
     env_file: .env
     environment:
       PORT: "3010"
+    volumes:
+      - ./.local_data/chat-context:/app/.local_data/chat-context
