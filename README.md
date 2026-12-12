@@ -161,3 +161,7 @@ Returns `{ "user": { "id", "nama", "username", "role" } }`.
 ## Errors
 
 Errors return JSON `{ "error": "..." }` with standard HTTP status codes (`400`, `401`, `403`, `404`, `409`, `413`, `423`, `500`).
+
+## Integrasi AE dan supplier publik
+
+Chat sudah memiliki adapter AE, konteks per pengguna, rekomendasi supplier bersumber dan migrasi metadata ulasan. Baca [panduan integrasi](docs/AE_INTEGRATION.md) sebelum rilis ulang. Panduan mencakup environment, kontrak chat, migrasi, impor data dan tes.
