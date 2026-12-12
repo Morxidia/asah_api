@@ -36,6 +36,7 @@ function parseTokoIds(raw: unknown): number[] {
 // Mengambil bahan baku beserta daftar toko pemasoknya
 async function listBarangWithToko() {
   const rows = await prisma.bahanBaku.findMany({
+    where: { aktif: true },
     orderBy: { id: 'asc' },
     include: {
       BahanToko: {
@@ -145,8 +146,8 @@ export async function handleBarang(
     const body = await readJson<{ toko_ids?: unknown }>(req)
     const tokoIds = parseTokoIds(body.toko_ids)
 
-    const bahan = await prisma.bahanBaku.findUnique({
-      where: { id: idBarang },
+    const bahan = await prisma.bahanBaku.findFirst({
+      where: { id: idBarang, aktif: true },
       select: { id: true },
     })
 
@@ -174,6 +175,28 @@ export async function handleBarang(
     )
 
     sendJson(res, 200, updated)
+    return true
+  }
+
+  // DELETE /api/barang/:id (soft-delete via flag aktif=false)
+  if (method === 'DELETE' && segments.length === 2) {
+    const idBarang = parsePositiveInt(segments[1], 'ID barang')
+
+    const bahan = await prisma.bahanBaku.findFirst({
+      where: { id: idBarang, aktif: true },
+      select: { id: true },
+    })
+
+    if (!bahan) {
+      throw new HttpError(404, 'Barang tidak ditemukan')
+    }
+
+    await prisma.bahanBaku.update({
+      where: { id: idBarang },
+      data: { aktif: false },
+    })
+
+    sendJson(res, 200, { ok: true, id: idBarang, aktif: false })
     return true
   }
 

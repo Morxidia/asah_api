@@ -2,13 +2,28 @@
 
 REST API for kitchen inventory, suppliers, purchasing, stock usage, and checklists. Built with Node.js (native TypeScript), Prisma, and PostgreSQL.
 
+## Quick Database Init
+
+1. Create PostgreSQL user & database on your host:
+   ```bash
+   sudo -u postgres psql -c "CREATE USER sultaf WITH PASSWORD 'your_db_password';"
+   sudo -u postgres psql -c "CREATE DATABASE sultaf_db OWNER sultaf;"
+   ```
+2. Copy `.env.example` to `.env` and fill in `DATABASE_URL`, `JWT_SECRET`, `API_KEY`, and `API_KEY_USER_ID=1`.
+3. Apply migrations and create your first `MANAJEMEN` user:
+   ```bash
+   docker compose up -d --build
+   docker compose exec api npx prisma migrate deploy
+   ```
+   *(If upgrading an existing DB without Prisma migration history, run `ALTER TABLE "BahanBaku" ADD COLUMN IF NOT EXISTS "aktif" BOOLEAN NOT NULL DEFAULT true;` via `psql`.)*
+
 ## Docker
 
-### With Docker Compose (API + PostgreSQL on port `3010`)
+### With Docker Compose (connects to host PostgreSQL on port `3010`)
 ```bash
 docker compose up -d --build
-docker compose exec api npx prisma migrate deploy
 ```
+Uses `network_mode: host` and `env_file: .env` so `127.0.0.1:5432` in `.env` reaches the host PostgreSQL directly.
 
 ### Standalone Container
 Build the image:
@@ -88,9 +103,10 @@ Returns `{ "user": { "id", "nama", "username", "role" } }`.
 
 | Method | Path | Roles | Body / Notes |
 |--------|------|-------|--------------|
-| `GET` | `/api/barang` | All | List all items with linked suppliers |
+| `GET` | `/api/barang` | All | List active items (`aktif = true`) with linked suppliers |
 | `POST` | `/api/barang` | `MANAJEMEN` | `{ nama, jenis, stock (>=0), min_stok (>0), satuan, toko_ids: number[] }` |
-| `PUT` | `/api/barang/:id/toko` | `MANAJEMEN` | `{ toko_ids: number[] }` — replaces supplier list for item |
+| `PUT` | `/api/barang/:id/toko` | `MANAJEMEN` | `{ toko_ids: number[] }` — replaces supplier list for active item |
+| `DELETE` | `/api/barang/:id` | `MANAJEMEN` | Soft-deletes item (`aktif = false`); keeps historical records intact |
 
 ### Supplier (`/api/toko`)
 
@@ -110,6 +126,7 @@ Returns `{ "user": { "id", "nama", "username", "role" } }`.
 | `POST` | `/api/pesanan` | `KOKI`, `MANAJEMEN` | `{ id_toko?, tanggal? ("YYYY-MM-DD"), catatan?, items: [{ id_barang, id_toko?, jumlah (>0), estimasi_harga_satuan? }] }` |
 | `POST` | `/api/pesanan/auto-low-stock` | `KOKI`, `MANAJEMEN` | Auto-creates order for items where `stokTotal <= stokMinimum` |
 | `PATCH` | `/api/pesanan/:id/items/:barangId/check` | `LOGISTIK` | Toggles `is_checked` on an order item |
+| `DELETE` | `/api/pesanan/:id` | `KOKI`, `MANAJEMEN` | Hard-deletes `PesananItem` + `PesananBelanja` when `status = 'MENUNGGU'` (`400` if `SELESAI`) |
 
 ### Barang Masuk (`/api/barang-masuk`)
 

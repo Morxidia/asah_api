@@ -13,6 +13,7 @@ async function replyFromDatabase(pesan: string): Promise<string> {
     q.includes('restock')
   ) {
     const bahans = await prisma.bahanBaku.findMany({
+      where: { aktif: true },
       select: {
         nama: true,
         stokTotal: true,
@@ -136,6 +137,7 @@ async function replyFromDatabase(pesan: string): Promise<string> {
 
   const [bahans, totalMenunggu] = await Promise.all([
     prisma.bahanBaku.findMany({
+      where: { aktif: true },
       select: {
         stokTotal: true,
         stokMinimum: true,

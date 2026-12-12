@@ -66,7 +66,7 @@ export async function handleKitchen(
     const firstId = await prisma.$transaction(async tx => {
       let createdId = 0
       for (const item of items) {
-        const row = await tx.bahanBaku.findUnique({ where: { id: item.id_barang } })
+        const row = await tx.bahanBaku.findFirst({ where: { id: item.id_barang, aktif: true } })
         if (!row) throw new HttpError(404, `Barang dengan ID ${item.id_barang} tidak ditemukan`)
         const stok = Number(row.stokTotal)
         if (stok < item.jumlah) {

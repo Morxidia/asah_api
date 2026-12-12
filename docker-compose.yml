@@ -1,33 +1,8 @@
 services:
-  db:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: sultaf
-      POSTGRES_PASSWORD: admin123
-      POSTGRES_DB: sultaf_db
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U sultaf -d sultaf_db"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-
   api:
     build: .
     restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-    ports:
-      - "3010:3010"
+    network_mode: host
+    env_file: .env
     environment:
-      DATABASE_URL: "postgresql://sultaf:sultaf_password@db:5432/sultaf_db"
-      JWT_SECRET: "${JWT_SECRET:-dev_jwt_secret_change_me}"
-      API_KEY: "${API_KEY:-}"
-      API_KEY_USER_ID: "${API_KEY_USER_ID:-1}"
       PORT: "3010"
-
-volumes:
-  pgdata:

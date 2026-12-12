@@ -72,6 +72,10 @@ function rolesForRequest(
     ) {
       return ['MANAJEMEN']
     }
+
+    if (method === 'DELETE' && segments.length === 2) {
+      return ['MANAJEMEN']
+    }
   }
 
   // SUPPLIER
@@ -136,6 +140,10 @@ function rolesForRequest(
       action === 'check'
     ) {
       return ['LOGISTIK']
+    }
+
+    if (method === 'DELETE' && segments.length === 2) {
+      return KOKI_MANAJEMEN
     }
   }
 

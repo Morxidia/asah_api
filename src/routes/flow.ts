@@ -143,7 +143,7 @@ export async function handleFlow(
 
   if (resource === 'pesanan' && idStr === 'auto-low-stock' && method === 'POST' && segments.length === 2) {
     const [bahans, firstToko] = await Promise.all([
-      prisma.bahanBaku.findMany({ include: { BahanToko: true } }),
+      prisma.bahanBaku.findMany({ where: { aktif: true }, include: { BahanToko: true } }),
       prisma.toko.findFirst({ select: { id: true } }),
     ])
     const low = bahans.filter(b => Number(b.stokTotal) <= Number(b.stokMinimum))
@@ -213,6 +213,26 @@ export async function handleFlow(
 
   return true
 }
+
+  if (resource === 'pesanan' && method === 'DELETE' && segments.length === 2) {
+    const idPesanan = parsePositiveInt(idStr, 'ID pesanan')
+    const pesanan = await prisma.pesananBelanja.findUnique({
+      where: { id: idPesanan },
+      select: { id: true, status: true },
+    })
+    if (!pesanan) throw new HttpError(404, 'Pesanan tidak ditemukan')
+    if (pesanan.status !== 'MENUNGGU') {
+      throw new HttpError(400, 'Hanya pesanan yang sedang menunggu yang dapat dihapus')
+    }
+
+    await prisma.$transaction(async tx => {
+      await tx.pesananItem.deleteMany({ where: { pesananId: idPesanan } })
+      await tx.pesananBelanja.delete({ where: { id: idPesanan } })
+    })
+
+    sendJson(res, 200, { ok: true, id: idPesanan })
+    return true
+  }
 
   if (resource === 'barang-masuk' && segments.length === 1) {
     if (method === 'GET') { sendJson(res, 200, await listBarangMasuk()); return true }

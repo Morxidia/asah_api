@@ -18,6 +18,7 @@ model BahanBaku {
   stokTotal     Decimal         @default(0) @db.Decimal(12, 3)
   maksHariSisa  Int?
   rawanOpname   Boolean         @default(false)
+  aktif         Boolean         @default(true)
   BahanToko     BahanToko[]
   Opname        Opname[]
   Pengambilan   Pengambilan[]

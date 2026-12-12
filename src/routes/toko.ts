@@ -102,7 +102,7 @@ export async function handleToko(
 
     const [toko, bahan] = await Promise.all([
       prisma.toko.findUnique({ where: { id: idToko } }),
-      prisma.bahanBaku.findUnique({ where: { id: idBarang } }),
+      prisma.bahanBaku.findFirst({ where: { id: idBarang, aktif: true } }),
     ])
 
     if (!toko) throw new HttpError(404, 'Toko tidak ditemukan')

@@ -1,0 +1,257 @@
+{
+  "info": {
+    "name": "Sultaf Inventory API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      { "key": "key", "value": "X-API-Key", "type": "string" },
+      { "key": "value", "value": "{{apiKey}}", "type": "string" },
+      { "key": "in", "value": "header", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3010" },
+    { "key": "apiKey", "value": "replace_with_your_api_key" },
+    { "key": "token", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": "{{baseUrl}}/api/health"
+      }
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login (JWT)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json();",
+                  "if (data.token) pm.collectionVariables.set('token', data.token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"AdminPassword123\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Me",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/auth/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Toko",
+      "item": [
+        {
+          "name": "List Toko",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/toko" }
+        },
+        {
+          "name": "Create Toko",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nama\": \"Toko Sembako\",\n  \"alamat\": \"Jl. Pasar No. 1\",\n  \"linkToko\": \"\"\n}"
+            },
+            "url": "{{baseUrl}}/api/toko"
+          }
+        },
+        {
+          "name": "Update Toko",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nama\": \"Toko Sembako Updated\",\n  \"alamat\": \"Jl. Pasar No. 2\",\n  \"linkToko\": \"\"\n}"
+            },
+            "url": "{{baseUrl}}/api/toko/1"
+          }
+        },
+        {
+          "name": "Link Barang to Toko",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_barang\": 1\n}" },
+            "url": "{{baseUrl}}/api/toko/1/barang"
+          }
+        },
+        {
+          "name": "Unlink Barang from Toko",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/toko/1/barang/1" }
+        }
+      ]
+    },
+    {
+      "name": "Barang",
+      "item": [
+        {
+          "name": "List Barang",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/barang" }
+        },
+        {
+          "name": "Create Barang",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nama\": \"Beras Pandan\",\n  \"jenis\": \"Dry Goods\",\n  \"stock\": 10,\n  \"min_stok\": 5,\n  \"satuan\": \"kg\",\n  \"toko_ids\": [1]\n}"
+            },
+            "url": "{{baseUrl}}/api/barang"
+          }
+        },
+        {
+          "name": "Replace Barang Toko",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"toko_ids\": [1]\n}" },
+            "url": "{{baseUrl}}/api/barang/1/toko"
+          }
+        },
+        {
+          "name": "Soft Delete Barang (aktif=false)",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/barang/1" }
+        }
+      ]
+    },
+    {
+      "name": "Pesanan",
+      "item": [
+        {
+          "name": "List Pesanan",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/pesanan" }
+        },
+        {
+          "name": "Create Pesanan",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_toko\": 1,\n  \"catatan\": \"Belanja harian\",\n  \"items\": [\n    { \"id_barang\": 1, \"jumlah\": 5 }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/pesanan"
+          }
+        },
+        {
+          "name": "Auto Low Stock Pesanan",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/pesanan/auto-low-stock" }
+        },
+        {
+          "name": "Toggle Pesanan Item Check (LOGISTIK)",
+          "request": { "method": "PATCH", "url": "{{baseUrl}}/api/pesanan/1/items/1/check" }
+        },
+        {
+          "name": "Delete Ongoing Pesanan (MENUNGGU)",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/pesanan/1" }
+        }
+      ]
+    },
+    {
+      "name": "Barang Masuk",
+      "item": [
+        {
+          "name": "List Barang Masuk",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/barang-masuk" }
+        },
+        {
+          "name": "Create Barang Masuk",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_toko\": 1,\n  \"catatan\": \"Restock pagi\",\n  \"items\": [\n    { \"id_barang\": 1, \"jumlah\": 10, \"harga_dibayar\": 120000 }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/barang-masuk"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Checklist",
+      "item": [
+        {
+          "name": "List Checklist",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/checklist" }
+        },
+        {
+          "name": "Create Checklist (LOGISTIK)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"teks\": \"Cek kulkas\"\n}" },
+            "url": "{{baseUrl}}/api/checklist"
+          }
+        },
+        {
+          "name": "Toggle Checklist (LOGISTIK)",
+          "request": { "method": "PATCH", "url": "{{baseUrl}}/api/checklist/1/toggle" }
+        }
+      ]
+    },
+    {
+      "name": "Stok Harian",
+      "item": [
+        {
+          "name": "List Barang Digunakan",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/barang-digunakan" }
+        },
+        {
+          "name": "Create Barang Digunakan",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"catatan\": \"Pemakaian shift pagi\",\n  \"items\": [\n    { \"id_barang\": 1, \"jumlah\": 2 }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/barang-digunakan"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Chat",
+      "item": [
+        {
+          "name": "Chat Query",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"pesan\": \"Stok apa yang menipis?\"\n}" },
+            "url": "{{baseUrl}}/api/chat"
+          }
+        }
+      ]
+    }
+  ]
+}
