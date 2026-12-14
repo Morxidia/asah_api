@@ -116,6 +116,42 @@
           "request": { "method": "GET", "url": "{{baseUrl}}/api/barang" }
         },
         {
+          "name": "Get Barang Detail",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has id and toko', () => {",
+                  "  const d = pm.response.json();",
+                  "  pm.expect(d).to.have.property('id');",
+                  "  pm.expect(d).to.have.property('toko');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/barang/1" }
+        },
+        {
+          "name": "Get Barang Price by Toko",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has harga field', () => pm.expect(pm.response.json()).to.have.property('harga'));"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/barang/1/toko/1/harga" }
+        },
+        {
           "name": "Create Barang",
           "request": {
             "method": "POST",
@@ -138,6 +174,18 @@
         },
         {
           "name": "Soft Delete Barang (aktif=false)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('aktif is false', () => pm.expect(pm.response.json().aktif).to.eql(false));"
+                ]
+              }
+            }
+          ],
           "request": { "method": "DELETE", "url": "{{baseUrl}}/api/barang/1" }
         }
       ]
@@ -148,6 +196,26 @@
         {
           "name": "List Pesanan",
           "request": { "method": "GET", "url": "{{baseUrl}}/api/pesanan" }
+        },
+        {
+          "name": "Get Pesanan Detail",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has status and items', () => {",
+                  "  const d = pm.response.json();",
+                  "  pm.expect(d).to.have.property('status');",
+                  "  pm.expect(d).to.have.property('items');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/pesanan/1" }
         },
         {
           "name": "Create Pesanan",
@@ -170,7 +238,82 @@
           "request": { "method": "PATCH", "url": "{{baseUrl}}/api/pesanan/1/items/1/check" }
         },
         {
-          "name": "Delete Ongoing Pesanan (MENUNGGU)",
+          "name": "Approve Pesanan (MANAJEMEN: draft -> ordered)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Status is ordered', () => pm.expect(pm.response.json().status).to.eql('ordered'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"ordered\"\n}" },
+            "url": "{{baseUrl}}/api/pesanan/1/status"
+          }
+        },
+        {
+          "name": "Complete Pesanan (LOGISTIK: ordered -> completed)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Status updated to completed', () => pm.expect(pm.response.json().status).to.eql('completed'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"completed\"\n}" },
+            "url": "{{baseUrl}}/api/pesanan/1/status"
+          }
+        },
+        {
+          "name": "Cancel Pesanan (KOKI on draft / MANAJEMEN on draft|ordered)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Status is cancelled', () => pm.expect(pm.response.json().status).to.eql('cancelled'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"cancelled\"\n}" },
+            "url": "{{baseUrl}}/api/pesanan/1/status"
+          }
+        },
+        {
+          "name": "Delete Pesanan (KOKI on draft / MANAJEMEN on draft|ordered)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('ok is true', () => pm.expect(pm.response.json().ok).to.eql(true));"
+                ]
+              }
+            }
+          ],
           "request": { "method": "DELETE", "url": "{{baseUrl}}/api/pesanan/1" }
         }
       ]

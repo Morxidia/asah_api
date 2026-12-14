@@ -55,14 +55,29 @@ erDiagram
   - `POST /api/toko/:id/barang` links a single item (`skipDuplicates: true`).
 
 ### 3. Purchasing Flow (`PesananBelanja`, `PesananItem`)
-- **`PesananBelanja`:** `id`, `tanggal`, `userId`, `teks`, `status` (`MENUNGGU` | `SELESAI`).
+- **`PesananBelanja`:** `id`, `tanggal`, `userId`, `teks`, `status` (`DRAFT` | `MENUNGGU` | `SELESAI` | `DIBATALKAN`).
 - **`PesananItem`:** `id`, `pesananId`, `bahanId`, `tokoId`, `jumlah` (`Decimal(12,3)`), `isChecked` (default `false`).
 - **Behaviour:**
-  - `POST /api/pesanan` merges duplicate `id_barang` entries in the request, then creates `PesananBelanja` (`MENUNGGU`) + `PesananItem` rows in a transaction.
-  - `POST /api/pesanan/auto-low-stock` finds active `BahanBaku` (`aktif = true`) where `stokTotal <= stokMinimum` and creates a `MENUNGGU` order with `jumlah = max(ceil(stokMinimum - stokTotal), 1)`.
+  - `POST /api/pesanan` merges duplicate `id_barang` entries in the request, then creates `PesananBelanja` (`DRAFT`) + `PesananItem` rows in a transaction.
+  - `POST /api/pesanan/auto-low-stock` finds active `BahanBaku` (`aktif = true`) where `stokTotal <= stokMinimum` and creates a `DRAFT` order with `jumlah = max(ceil(stokMinimum - stokTotal), 1)`.
   - `PATCH /api/pesanan/:id/items/:barangId/check` toggles `isChecked` (`LOGISTIK` only).
-  - `DELETE /api/pesanan/:id` hard-deletes `PesananItem` first, then `PesananBelanja`, in a transaction — allowed only when `status = 'MENUNGGU'` (`400` if `SELESAI`).
-  - `GET /api/pesanan` maps `SELESAI` → `"completed"` and `MENUNGGU` → `"ordered"`.
+  - `PATCH /api/pesanan/:id/status` enforces workflow transitions: `MANAJEMEN` (`DRAFT` → `MENUNGGU`/`DIBATALKAN`, `MENUNGGU` → `DIBATALKAN`), `KOKI` (`DRAFT` → `DIBATALKAN` only), `LOGISTIK` (`MENUNGGU` → `SELESAI` only).
+  - `DELETE /api/pesanan/:id` hard-deletes `PesananItem` first, then `PesananBelanja`, in a transaction (`KOKI` only on `DRAFT`; `MANAJEMEN` on `DRAFT` or `MENUNGGU`).
+  - `GET /api/pesanan` & `GET /api/pesanan/:id` map `DRAFT` → `"draft"`, `MENUNGGU` → `"ordered"`, `SELESAI` → `"completed"`, `DIBATALKAN` → `"cancelled"`.
+
+```mermaid
+flowchart LR
+    K["KOKI: POST /api/pesanan"] --> D["DRAFT (draft)"]
+    M0["MANAJEMEN: POST /api/pesanan"] --> O["MENUNGGU (ordered)"]
+    D -->|"MANAJEMEN: PATCH /status → ordered"| O
+    D -->|"KOKI / MANAJEMEN: PATCH /status → cancelled"| C["DIBATALKAN (cancelled)"]
+    D -->|"KOKI / MANAJEMEN: DELETE /api/pesanan/:id"| DEL["Hard-deleted"]
+    O -->|"MANAJEMEN: PATCH /status → cancelled"| C
+    O -->|"MANAJEMEN: DELETE /api/pesanan/:id"| DEL
+    O -->|"LOGISTIK: PATCH /items/:barangId/check"| O
+    O -->|"LOGISTIK: PATCH /status → completed"| S["SELESAI (completed)"]
+    O -->|"LOGISTIK / MANAJEMEN: POST /api/barang-masuk (id_pesanan)"| S
+```
 
 ### 4. Receiving / Restock Flow (`Restock`, `RestockItem`)
 - **`Restock`:** `id`, `tanggal`, `tokoId`, `userId`.
@@ -72,6 +87,7 @@ erDiagram
   2. Groups items by `tokoId` and creates one `Restock` + `RestockItem` batch per supplier (`jumlahTersisa` initialized to `jumlah`).
   3. Increments `BahanBaku.stokTotal` by `jumlah`.
   4. Appends a `StockMovement` row with `tipe: 'IN'`.
+- **Price lookup (`GET /api/barang/:id/toko/:tokoId/harga`):** Queries the latest `RestockItem` with non-null `harga` for `(bahanId, tokoId)` (`null` if never restocked).
 
 ### 5. Kitchen Usage & Stock Ledger (`Pengambilan`, `StockMovement`)
 - **`Pengambilan`:** `id`, `bahanId`, `userId`, `tanggal`, `dariSisa`, `dariStokBiasa`, `jumlahSisa`, `status` (`OPEN` | `CLOSED`), `closedAt`, `tanggalAsal`, `indukSisaId`, `batchAsalLama`, `batchAsalBaru`.

@@ -1,6 +1,7 @@
 
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
+import type { NextFunction, Request, Response } from 'express'
 import jwt from 'jsonwebtoken'
 import { prisma } from './prisma.ts'
 import { HttpError } from './http.ts'
@@ -119,4 +120,20 @@ export function requireRole(
   role: AuthUser['role']
 ): void {
   requireAnyRole(user, [role])
+}
+
+export async function requireAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  res.locals.authUser = await authenticate(req)
+  next()
+}
+
+export function allowRoles(...roles: AuthUser['role'][]) {
+  return (_req: Request, res: Response, next: NextFunction): void => {
+    requireAnyRole(res.locals.authUser as AuthUser, roles)
+    next()
+  }
 }

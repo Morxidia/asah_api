@@ -1,6 +1,24 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import { Router } from 'express'
+import Joi from 'joi'
 import { prisma } from '../prisma.ts'
-import { HttpError, parsePositiveInt, readJson, requireNumber, sendJson } from '../http.ts'
+import { allowRoles, requireAuth } from '../auth.ts'
+import type { AuthUser } from '../auth.ts'
+import { HttpError, validateBody } from '../http.ts'
+
+const kitchenUsageSchema = Joi.object<{
+  tanggal?: string
+  catatan: string
+  items: { id_barang: number; jumlah: number }[]
+}>({
+  tanggal: Joi.string().trim().pattern(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  catatan: Joi.string().trim().allow('').default('Pemakaian dapur'),
+  items: Joi.array().items(
+    Joi.object({
+      id_barang: Joi.number().integer().positive().required(),
+      jumlah: Joi.number().greater(0).required(),
+    })
+  ).min(1).required(),
+})
 
 export async function listBarangDigunakan() {
   const rows = await prisma.pengambilan.findMany({
@@ -30,76 +48,54 @@ export async function listBarangDigunakan() {
   })
 }
 
-export async function handleKitchen(
-  method: string,
-  segments: string[],
-  req: IncomingMessage,
-  res: ServerResponse,
-  userId: number
-): Promise<boolean> {
-  if (segments[0] !== 'barang-digunakan' || segments.length !== 1) return false
+export const kitchenRouter = Router()
 
-  if (method === 'GET') {
-    sendJson(res, 200, await listBarangDigunakan())
-    return true
-  }
+kitchenRouter.use(requireAuth, allowRoles('KOKI', 'MANAJEMEN'))
 
-  if (method === 'POST') {
-    const body = await readJson<{ tanggal?: unknown; catatan?: unknown; items?: unknown }>(req)
-    const tanggal =
-      typeof body.tanggal === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.tanggal.trim())
-        ? new Date(`${body.tanggal.trim()}T00:00:00.000Z`)
-        : new Date()
-    const catatan = typeof body.catatan === 'string' ? body.catatan.trim() : 'Pemakaian dapur'
+kitchenRouter.get('/', async (_req, res) => {
+  res.json(await listBarangDigunakan())
+})
 
-    if (!Array.isArray(body.items) || body.items.length === 0) {
-      throw new HttpError(400, 'Minimal satu barang harus dipilih')
+kitchenRouter.post('/', async (req, res) => {
+  const userId = (res.locals.authUser as AuthUser).id
+  const body = validateBody(req, kitchenUsageSchema)
+  const tanggal = body.tanggal ? new Date(`${body.tanggal}T00:00:00.000Z`) : new Date()
+  const catatan = body.catatan || 'Pemakaian dapur'
+  const items = body.items
+
+  const firstId = await prisma.$transaction(async tx => {
+    let createdId = 0
+    for (const item of items) {
+      const row = await tx.bahanBaku.findFirst({ where: { id: item.id_barang, aktif: true } })
+      if (!row) throw new HttpError(404, `Barang dengan ID ${item.id_barang} tidak ditemukan`)
+      const stok = Number(row.stokTotal)
+      if (stok < item.jumlah) {
+        throw new HttpError(
+          400,
+          `Stok ${row.nama} tidak cukup (tersisa ${stok} ${row.satuan}, diminta ${item.jumlah} ${row.satuan})`
+        )
+      }
+      const rec = await tx.pengambilan.create({
+        data: {
+          bahanId: item.id_barang,
+          userId,
+          tanggal,
+          dariStokBiasa: item.jumlah,
+          status: 'OPEN',
+        },
+      })
+      if (!createdId) createdId = rec.id
+      await tx.bahanBaku.update({
+        where: { id: item.id_barang },
+        data: { stokTotal: { decrement: item.jumlah } },
+      })
+      await tx.stockMovement.create({
+        data: { bahanId: item.id_barang, userId, tipe: 'OUT', jumlah: item.jumlah, catatan },
+      })
     }
-    const items = body.items.map(entry => {
-      const obj = (entry ?? {}) as { id_barang?: unknown; jumlah?: unknown }
-      return {
-        id_barang: parsePositiveInt(String(obj.id_barang ?? ''), 'ID barang'),
-        jumlah: requireNumber(obj.jumlah, 'Jumlah diambil', 0, false),
-      }
-    })
+    return createdId
+  })
 
-    const firstId = await prisma.$transaction(async tx => {
-      let createdId = 0
-      for (const item of items) {
-        const row = await tx.bahanBaku.findFirst({ where: { id: item.id_barang, aktif: true } })
-        if (!row) throw new HttpError(404, `Barang dengan ID ${item.id_barang} tidak ditemukan`)
-        const stok = Number(row.stokTotal)
-        if (stok < item.jumlah) {
-          throw new HttpError(
-            400,
-            `Stok ${row.nama} tidak cukup (tersisa ${stok} ${row.satuan}, diminta ${item.jumlah} ${row.satuan})`
-          )
-        }
-        const rec = await tx.pengambilan.create({
-          data: {
-            bahanId: item.id_barang,
-            userId,
-            tanggal,
-            dariStokBiasa: item.jumlah,
-            status: 'OPEN',
-          },
-        })
-        if (!createdId) createdId = rec.id
-        await tx.bahanBaku.update({
-          where: { id: item.id_barang },
-          data: { stokTotal: { decrement: item.jumlah } },
-        })
-        await tx.stockMovement.create({
-          data: { bahanId: item.id_barang, userId, tipe: 'OUT', jumlah: item.jumlah, catatan },
-        })
-      }
-      return createdId
-    })
-
-    const all = await listBarangDigunakan()
-    sendJson(res, 201, all.find(d => d.id === firstId))
-    return true
-  }
-
-  return false
-}
+  const all = await listBarangDigunakan()
+  res.status(201).json(all.find(d => d.id === firstId))
+})

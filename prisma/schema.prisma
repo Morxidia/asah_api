@@ -270,6 +270,8 @@ enum SisaStatus {
 }
 
 enum PesananStatus {
+  DRAFT
   MENUNGGU
   SELESAI
+  DIBATALKAN
 }

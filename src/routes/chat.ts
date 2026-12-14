@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto'
+import { Router } from 'express'
+import Joi from 'joi'
 import { publicCandidates } from './supplierDirectory.ts'
 import { callAe, interpret, materialUuid, withConversation } from './chatAe.ts'
-import type { IncomingMessage, ServerResponse } from 'node:http'
-
+import { allowRoles, requireAuth } from '../auth.ts'
+import type { AuthUser } from '../auth.ts'
 import { prisma } from '../prisma.ts'
-import { HttpError, readJson, requireNonEmptyString, sendJson } from '../http.ts'
+import { validateBody } from '../http.ts'
+
+const chatSchema = Joi.object<{ pesan: string; conversationId: string }>({
+  pesan: Joi.string().trim().min(1).max(1000).required(),
+  conversationId: Joi.string().pattern(/^[a-zA-Z0-9_-]{1,80}$/).default('default'),
+})
 
 async function replyFromDatabase(pesan: string): Promise<string> {
   const q = pesan.toLowerCase()
@@ -158,32 +165,11 @@ async function replyFromDatabase(pesan: string): Promise<string> {
   return `Ringkasan dapur saat ini: ${bahans.length} jenis barang (${totalMenipis} menipis), dan ${totalMenunggu} pesanan menunggu. Coba tanya tentang "stok menipis", "pesanan", "barang masuk", "barang digunakan", atau "toko".`
 }
 
-export async function handleChat(
-  method: string,
-  segments: string[],
-  req: IncomingMessage,
-  res: ServerResponse,
-  userId: number
-): Promise<boolean> {
-  if (
-    method !== 'POST' ||
-    segments.length !== 1 ||
-    segments[0] !== 'chat'
-  ) {
-    return false
-  }
+export const chatRouter = Router()
 
-
-  const body = await readJson<{ pesan?: unknown; conversationId?: unknown }>(req)
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    throw new HttpError(400, 'Body chat harus berupa objek JSON')
-  }
-  const pesan = requireNonEmptyString(body.pesan, 'Pesan')
-  if (pesan.length > 1000) throw new HttpError(400, 'Pesan maksimal 1000 karakter')
-  const conversation = body.conversationId ?? 'default'
-  if (typeof conversation !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(conversation)) {
-    throw new HttpError(400, 'ID percakapan tidak valid')
-  }
+chatRouter.post('/', requireAuth, allowRoles('KOKI', 'MANAJEMEN'), async (req, res) => {
+  const userId = (res.locals.authUser as AuthUser).id
+  const { pesan, conversationId: conversation } = validateBody(req, chatSchema)
   const requestId = randomUUID()
   res.setHeader('X-Request-ID', requestId)
   res.setHeader('Cache-Control', 'no-store')
@@ -197,20 +183,19 @@ export async function handleChat(
       context.messages = [...context.messages, pesan.slice(0, 500)].slice(-6)
       return { ...data, action: decision.action }
     })
-    sendJson(res, 200, { ...result, conversationId: conversation, requestId })
+    res.json({ ...result, conversationId: conversation, requestId })
     console.info(JSON.stringify({ event: 'ae_chat', requestId, userId,
       action: result.action, elapsedMs: Date.now() - started, status: 200 }))
   } catch (error) {
     console.warn(JSON.stringify({ event: 'ae_chat', requestId, userId,
       elapsedMs: Date.now() - started, status: 503,
       reason: error instanceof Error ? error.name : 'Error' }))
-    sendJson(res, 503, {
+    res.status(503).json({
       jawaban: 'Layanan asisten sedang tidak tersedia. Coba lagi atau gunakan menu Pesanan.',
       outcome: 'unavailable', requestId, conversationId: conversation,
     })
   }
-  return true
-}
+})
 
 async function answerAction(
   decision: { action: string; message: string; source_type?: string },

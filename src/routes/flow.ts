@@ -1,44 +1,149 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import { Router } from 'express'
+import Joi from 'joi'
 import { prisma } from '../prisma.ts'
-import { HttpError, parsePositiveInt, readJson, requireNumber, sendJson } from '../http.ts'
+import { allowRoles, requireAuth } from '../auth.ts'
+import type { AuthUser } from '../auth.ts'
+import { HttpError, parsePositiveInt, validateBody } from '../http.ts'
 
+type FlowRawItem = {
+  id_barang: number
+  id_toko?: number | null
+  jumlah: number
+  harga_dibayar?: number | ''
+  estimasi_harga_satuan?: number | ''
+}
 type FlowInput = { id_barang: number; id_toko: number | null; jumlah: number; harga: number }
 
+const flowItemSchema = Joi.object<FlowRawItem>({
+  id_barang: Joi.number().integer().positive().required(),
+  id_toko: Joi.number().integer().positive().allow(null).optional(),
+  jumlah: Joi.number().greater(0).required(),
+  harga_dibayar: Joi.number().min(0).allow('').optional(),
+  estimasi_harga_satuan: Joi.number().min(0).allow('').optional(),
+})
 
-function parseItems(raw: unknown): FlowInput[] {
-  if (!Array.isArray(raw) || raw.length === 0) {
-    throw new HttpError(400, 'Minimal satu barang harus dipilih')
-  }
-  const merged = new Map<number, FlowInput>()
-  for (const entry of raw) {
-    const obj = (entry ?? {}) as {
-      id_barang?: unknown; id_toko?: unknown; jumlah?: unknown
-      harga_dibayar?: unknown; estimasi_harga_satuan?: unknown
+const pesananSchema = Joi.object<{
+  id_toko?: number | null
+  tanggal?: string
+  catatan?: string
+  items: FlowRawItem[]
+}>({
+  id_toko: Joi.number().integer().positive().allow(null).optional(),
+  tanggal: Joi.string().trim().pattern(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  catatan: Joi.string().trim().allow('').optional(),
+  items: Joi.array().items(flowItemSchema).min(1).required(),
+})
+
+const barangMasukSchema = Joi.object<{
+  id_pesanan?: number | null
+  id_toko?: number | null
+  tanggal?: string
+  catatan?: string
+  items: FlowRawItem[]
+}>({
+  id_pesanan: Joi.number().integer().positive().allow(null).optional(),
+  id_toko: Joi.number().integer().positive().allow(null).optional(),
+  tanggal: Joi.string().trim().pattern(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  catatan: Joi.string().trim().allow('').optional(),
+  items: Joi.array().items(flowItemSchema).min(1).required(),
+})
+
+const STATUS_TO_PRISMA = {
+  draft: 'DRAFT',
+  DRAFT: 'DRAFT',
+  ordered: 'MENUNGGU',
+  MENUNGGU: 'MENUNGGU',
+  completed: 'SELESAI',
+  SELESAI: 'SELESAI',
+  cancelled: 'DIBATALKAN',
+  DIBATALKAN: 'DIBATALKAN',
+} as const
+
+const PRISMA_TO_STATUS = {
+  DRAFT: 'draft',
+  MENUNGGU: 'ordered',
+  SELESAI: 'completed',
+  DIBATALKAN: 'cancelled',
+} as const
+
+const pesananStatusSchema = Joi.object<{ status: keyof typeof STATUS_TO_PRISMA }>({
+  status: Joi.string()
+    .valid(...Object.keys(STATUS_TO_PRISMA))
+    .required(),
+})
+
+type DbPesananStatus = keyof typeof PRISMA_TO_STATUS
+
+export function assertCanChangePesananStatus(
+  role: AuthUser['role'],
+  current: DbPesananStatus,
+  next: DbPesananStatus
+): void {
+  if (next === 'SELESAI') {
+    if (role !== 'LOGISTIK') {
+      throw new HttpError(403, 'Hanya LOGISTIK yang dapat menandai pesanan selesai')
     }
-    const id_barang = parsePositiveInt(String(obj.id_barang ?? ''), 'ID barang')
-    const id_toko = obj.id_toko ? parsePositiveInt(String(obj.id_toko), 'ID toko') : null
-    const jumlah = requireNumber(obj.jumlah, 'Jumlah barang', 0, false)
+    if (current !== 'MENUNGGU') {
+      throw new HttpError(400, 'Hanya pesanan berstatus ordered yang dapat diselesaikan')
+    }
+    return
+  }
+
+  if (next === 'MENUNGGU') {
+    if (role !== 'MANAJEMEN') {
+      throw new HttpError(403, 'Hanya MANAJEMEN yang dapat mengubah pesanan ke ordered')
+    }
+    if (current !== 'DRAFT') {
+      throw new HttpError(400, 'Hanya pesanan draft yang dapat diubah ke ordered')
+    }
+    return
+  }
+
+  if (next === 'DIBATALKAN') {
+    if (role === 'KOKI') {
+      if (current !== 'DRAFT') {
+        throw new HttpError(403, 'KOKI tidak dapat membatalkan pesanan yang sudah ordered atau selesai')
+      }
+      return
+    }
+    if (role === 'MANAJEMEN') {
+      if (current !== 'DRAFT' && current !== 'MENUNGGU') {
+        throw new HttpError(400, 'Pesanan yang sudah selesai tidak dapat dibatalkan')
+      }
+      return
+    }
+    throw new HttpError(403, 'LOGISTIK tidak memiliki izin membatalkan pesanan')
+  }
+
+  throw new HttpError(400, 'Status tidak dapat diubah kembali ke draft')
+}
+
+function mergeItems(raw: FlowRawItem[]): FlowInput[] {
+  const merged = new Map<number, FlowInput>()
+  for (const obj of raw) {
     const rawHarga = obj.harga_dibayar ?? obj.estimasi_harga_satuan
-    const harga = rawHarga !== undefined && rawHarga !== '' ? requireNumber(rawHarga, 'Harga', 0, true) : 0
-    const prev = merged.get(id_barang)
-    merged.set(id_barang, {
-      id_barang,
-      id_toko: id_toko ?? prev?.id_toko ?? null,
-      jumlah: (prev?.jumlah ?? 0) + jumlah,
+    const harga = typeof rawHarga === 'number' ? rawHarga : 0
+    const prev = merged.get(obj.id_barang)
+    merged.set(obj.id_barang, {
+      id_barang: obj.id_barang,
+      id_toko: obj.id_toko ?? prev?.id_toko ?? null,
+      jumlah: (prev?.jumlah ?? 0) + obj.jumlah,
       harga: harga || (prev?.harga ?? 0),
     })
   }
   return [...merged.values()]
 }
 
-const parseDate = (raw: unknown) =>
-  typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim())
-    ? new Date(`${raw.trim()}T00:00:00.000Z`)
-    : new Date()
+const parseDate = (raw?: string) =>
+  raw ? new Date(`${raw}T00:00:00.000Z`) : new Date()
 
-export async function listPesanan() {
+export async function listPesanan(id?: number) {
   const [orders, bahans, tokos] = await Promise.all([
-    prisma.pesananBelanja.findMany({ orderBy: { id: 'desc' }, include: { PesananItem: true } }),
+    prisma.pesananBelanja.findMany({
+      ...(id !== undefined ? { where: { id } } : {}),
+      orderBy: { id: 'desc' },
+      include: { PesananItem: true },
+    }),
     prisma.bahanBaku.findMany({ select: { id: true, nama: true, satuan: true } }),
     prisma.toko.findMany({ select: { id: true, nama: true } }),
   ])
@@ -53,7 +158,7 @@ export async function listPesanan() {
       id_toko: singleToko,
       nama_toko: singleToko ? (tokoMap.get(singleToko) ?? '-') : 'Multi-toko',
       tanggal: o.tanggal.toISOString().slice(0, 10),
-      status: o.status === 'SELESAI' ? 'completed' : 'ordered',
+      status: PRISMA_TO_STATUS[o.status],
       estimasi_total: 0,
       catatan: o.teks,
       items: o.PesananItem.map(i => {
@@ -98,89 +203,84 @@ export async function listBarangMasuk() {
   }))
 }
 
-export async function handleFlow(
-  method: string,
-  segments: string[],
-  req: IncomingMessage,
-  res: ServerResponse,
-  userId: number
-): Promise<boolean> {
-  const [resource, idStr, sub, barangIdStr, action] = segments
+export const flowRouter = Router()
 
-  if (resource === 'pesanan' && segments.length === 1) {
-    if (method === 'GET') { sendJson(res, 200, await listPesanan()); return true }
-    if (method === 'POST') {
-      const body = await readJson<{ id_toko?: unknown; tanggal?: unknown; catatan?: unknown; items?: unknown }>(req)
-      const fallbackToko = body.id_toko ? parsePositiveInt(String(body.id_toko), 'ID toko') : null
-      const items = parseItems(body.items)
-      const firstToko = (await prisma.toko.findFirst({ select: { id: true } }))?.id
-      if (!firstToko && !fallbackToko && items.some(i => !i.id_toko)) {
-        throw new HttpError(400, 'Tambahkan minimal satu toko terlebih dahulu')
-      }
+flowRouter.get('/pesanan', requireAuth, async (_req, res) => {
+  res.json(await listPesanan())
+})
 
-      const created = await prisma.$transaction(async tx =>
-        tx.pesananBelanja.create({
-          data: {
-            userId,
-            tanggal: parseDate(body.tanggal),
-            teks: typeof body.catatan === 'string' && body.catatan.trim() ? body.catatan.trim() : 'Pesanan belanja',
-            status: 'MENUNGGU',
-            PesananItem: {
-              create: items.map(it => ({
-                bahanId: it.id_barang,
-                tokoId: it.id_toko ?? fallbackToko ?? firstToko!,
-                jumlah: it.jumlah,
-              })),
-            },
-          },
-        })
-      )
-      const all = await listPesanan()
-      sendJson(res, 201, all.find(p => p.id === created.id))
-      return true
-    }
+flowRouter.get('/pesanan/:id', requireAuth, async (req, res) => {
+  const id = parsePositiveInt(req.params.id, 'ID pesanan')
+  const [order] = await listPesanan(id)
+  if (!order) throw new HttpError(404, 'Pesanan tidak ditemukan')
+  res.json(order)
+})
+
+flowRouter.post('/pesanan', requireAuth, allowRoles('KOKI', 'MANAJEMEN'), async (req, res) => {
+  const userId = (res.locals.authUser as AuthUser).id
+  const body = validateBody(req, pesananSchema)
+  const fallbackToko = body.id_toko ?? null
+  const items = mergeItems(body.items)
+  const firstToko = (await prisma.toko.findFirst({ select: { id: true } }))?.id
+  if (!firstToko && !fallbackToko && items.some(i => !i.id_toko)) {
+    throw new HttpError(400, 'Tambahkan minimal satu toko terlebih dahulu')
   }
 
-  if (resource === 'pesanan' && idStr === 'auto-low-stock' && method === 'POST' && segments.length === 2) {
-    const [bahans, firstToko] = await Promise.all([
-      prisma.bahanBaku.findMany({ where: { aktif: true }, include: { BahanToko: true } }),
-      prisma.toko.findFirst({ select: { id: true } }),
-    ])
-    const low = bahans.filter(b => Number(b.stokTotal) <= Number(b.stokMinimum))
-    if (low.length === 0) throw new HttpError(400, 'Tidak ada barang dengan stok menipis')
-    if (!firstToko && low.some(b => b.BahanToko.length === 0)) {
-      throw new HttpError(400, 'Tambahkan minimal satu toko terlebih dahulu')
-    }
-
-    const created = await prisma.pesananBelanja.create({
+  const created = await prisma.$transaction(async tx =>
+    tx.pesananBelanja.create({
       data: {
         userId,
-        tanggal: new Date(),
-        teks: 'Belanja otomatis dari stok menipis',
-        status: 'MENUNGGU',
+        tanggal: parseDate(body.tanggal),
+        teks: typeof body.catatan === 'string' && body.catatan.trim() ? body.catatan.trim() : 'Pesanan belanja',
+        status: 'DRAFT',
         PesananItem: {
-          create: low.map(b => ({
-            bahanId: b.id,
-            tokoId: b.BahanToko[0]?.tokoId ?? firstToko!.id,
-            jumlah: Math.max(Math.ceil(Number(b.stokMinimum) - Number(b.stokTotal)), 1),
+          create: items.map(it => ({
+            bahanId: it.id_barang,
+            tokoId: it.id_toko ?? fallbackToko ?? firstToko!,
+            jumlah: it.jumlah,
           })),
         },
       },
     })
-    const all = await listPesanan()
-    sendJson(res, 201, all.find(p => p.id === created.id))
-    return true
+  )
+  const all = await listPesanan()
+  res.status(201).json(all.find(p => p.id === created.id))
+})
+
+flowRouter.post('/pesanan/auto-low-stock', requireAuth, allowRoles('KOKI', 'MANAJEMEN'), async (_req, res) => {
+  const userId = (res.locals.authUser as AuthUser).id
+  const [bahans, firstToko] = await Promise.all([
+    prisma.bahanBaku.findMany({ where: { aktif: true }, include: { BahanToko: true } }),
+    prisma.toko.findFirst({ select: { id: true } }),
+  ])
+  const low = bahans.filter(b => Number(b.stokTotal) <= Number(b.stokMinimum))
+  if (low.length === 0) throw new HttpError(400, 'Tidak ada barang dengan stok menipis')
+  if (!firstToko && low.some(b => b.BahanToko.length === 0)) {
+    throw new HttpError(400, 'Tambahkan minimal satu toko terlebih dahulu')
   }
 
-  if (
-  resource === 'pesanan' &&
-  sub === 'items' &&
-  action === 'check' &&
-  method === 'PATCH' &&
-  segments.length === 5
-) {
-  const idPesanan = parsePositiveInt(idStr, 'ID pesanan')
-  const idBarang = parsePositiveInt(barangIdStr, 'ID barang')
+  const created = await prisma.pesananBelanja.create({
+    data: {
+      userId,
+      tanggal: new Date(),
+      teks: 'Belanja otomatis dari stok menipis',
+      status: 'DRAFT',
+      PesananItem: {
+        create: low.map(b => ({
+          bahanId: b.id,
+          tokoId: b.BahanToko[0]?.tokoId ?? firstToko!.id,
+          jumlah: Math.max(Math.ceil(Number(b.stokMinimum) - Number(b.stokTotal)), 1),
+        })),
+      },
+    },
+  })
+  const all = await listPesanan()
+  res.status(201).json(all.find(p => p.id === created.id))
+})
+
+flowRouter.patch('/pesanan/:id/items/:barangId/check', requireAuth, allowRoles('LOGISTIK'), async (req, res) => {
+  const idPesanan = parsePositiveInt(req.params.id, 'ID pesanan')
+  const idBarang = parsePositiveInt(req.params.barangId, 'ID barang')
 
   const item = await prisma.pesananItem.findFirst({
     where: {
@@ -207,98 +307,121 @@ export async function handleFlow(
     },
   })
 
-  sendJson(res, 200, {
+  res.json({
     is_checked: updated.isChecked,
   })
+})
 
-  return true
-}
+flowRouter.patch('/pesanan/:id/status', requireAuth, async (req, res) => {
+  const authUser = res.locals.authUser as AuthUser
+  const idPesanan = parsePositiveInt(req.params.id, 'ID pesanan')
+  const { status } = validateBody(req, pesananStatusSchema)
+  const nextStatus = STATUS_TO_PRISMA[status]
 
-  if (resource === 'pesanan' && method === 'DELETE' && segments.length === 2) {
-    const idPesanan = parsePositiveInt(idStr, 'ID pesanan')
-    const pesanan = await prisma.pesananBelanja.findUnique({
-      where: { id: idPesanan },
-      select: { id: true, status: true },
-    })
-    if (!pesanan) throw new HttpError(404, 'Pesanan tidak ditemukan')
-    if (pesanan.status !== 'MENUNGGU') {
-      throw new HttpError(400, 'Hanya pesanan yang sedang menunggu yang dapat dihapus')
-    }
+  const exists = await prisma.pesananBelanja.findUnique({
+    where: { id: idPesanan },
+    select: { id: true, status: true },
+  })
+  if (!exists) throw new HttpError(404, 'Pesanan tidak ditemukan')
 
-    await prisma.$transaction(async tx => {
-      await tx.pesananItem.deleteMany({ where: { pesananId: idPesanan } })
-      await tx.pesananBelanja.delete({ where: { id: idPesanan } })
-    })
+  assertCanChangePesananStatus(authUser.role, exists.status, nextStatus)
 
-    sendJson(res, 200, { ok: true, id: idPesanan })
-    return true
+  await prisma.pesananBelanja.update({
+    where: { id: idPesanan },
+    data: { status: nextStatus },
+  })
+
+  const [updated] = await listPesanan(idPesanan)
+  res.json(updated)
+})
+
+flowRouter.delete('/pesanan/:id', requireAuth, allowRoles('KOKI', 'MANAJEMEN'), async (req, res) => {
+  const authUser = res.locals.authUser as AuthUser
+  const idPesanan = parsePositiveInt(req.params.id, 'ID pesanan')
+  const pesanan = await prisma.pesananBelanja.findUnique({
+    where: { id: idPesanan },
+    select: { id: true, status: true },
+  })
+  if (!pesanan) throw new HttpError(404, 'Pesanan tidak ditemukan')
+  if (authUser.role === 'KOKI' && pesanan.status !== 'DRAFT') {
+    throw new HttpError(403, 'KOKI hanya dapat menghapus pesanan yang masih draft')
+  }
+  if (pesanan.status !== 'DRAFT' && pesanan.status !== 'MENUNGGU') {
+    throw new HttpError(400, 'Pesanan yang sudah selesai atau dibatalkan tidak dapat dihapus')
   }
 
-  if (resource === 'barang-masuk' && segments.length === 1) {
-    if (method === 'GET') { sendJson(res, 200, await listBarangMasuk()); return true }
-    if (method === 'POST') {
-      const body = await readJson<{ id_pesanan?: unknown; id_toko?: unknown; tanggal?: unknown; catatan?: unknown; items?: unknown }>(req)
-      const idPesanan = body.id_pesanan ? parsePositiveInt(String(body.id_pesanan), 'ID pesanan') : null
-      const fallbackToko = body.id_toko ? parsePositiveInt(String(body.id_toko), 'ID toko') : null
-      const items = parseItems(body.items)
-      const firstToko = (await prisma.toko.findFirst({ select: { id: true } }))?.id
-      const tanggal = parseDate(body.tanggal)
-      const catatan = typeof body.catatan === 'string' ? body.catatan.trim() : 'Barang masuk'
+  await prisma.$transaction(async tx => {
+    await tx.pesananItem.deleteMany({ where: { pesananId: idPesanan } })
+    await tx.pesananBelanja.delete({ where: { id: idPesanan } })
+  })
 
-      const firstRestockId = await prisma.$transaction(async tx => {
-        if (idPesanan !== null) {
-          const upd = await tx.pesananBelanja.updateMany({
-            where: { id: idPesanan, status: 'MENUNGGU' },
-            data: { status: 'SELESAI' },
-          })
-          if (upd.count === 0) throw new HttpError(400, 'Pesanan tidak ditemukan atau sudah selesai')
-        }
+  res.json({ ok: true, id: idPesanan })
+})
 
-        const byToko = new Map<number, FlowInput[]>()
-        for (const it of items) {
-          const tId = it.id_toko ?? fallbackToko ?? firstToko
-          if (!tId) throw new HttpError(400, 'Toko tidak ditemukan')
-          const arr = byToko.get(tId) ?? []
-          arr.push(it)
-          byToko.set(tId, arr)
-        }
+flowRouter.get('/barang-masuk', requireAuth, allowRoles('LOGISTIK', 'MANAJEMEN'), async (_req, res) => {
+  res.json(await listBarangMasuk())
+})
 
-        let createdId = 0
-        for (const [tokoId, group] of byToko) {
-          const restock = await tx.restock.create({
-            data: {
-              tokoId,
-              userId,
-              tanggal,
-              RestockItem: {
-                create: group.map(g => ({
-                  bahanId: g.id_barang,
-                  jumlah: g.jumlah,
-                  jumlahTersisa: g.jumlah,
-                  harga: g.harga,
-                })),
-              },
-            },
-          })
-          if (!createdId) createdId = restock.id
-        }
+flowRouter.post('/barang-masuk', requireAuth, allowRoles('LOGISTIK', 'MANAJEMEN'), async (req, res) => {
+  const userId = (res.locals.authUser as AuthUser).id
+  const body = validateBody(req, barangMasukSchema)
+  const idPesanan = body.id_pesanan ?? null
+  const fallbackToko = body.id_toko ?? null
+  const items = mergeItems(body.items)
+  const firstToko = (await prisma.toko.findFirst({ select: { id: true } }))?.id
+  const tanggal = parseDate(body.tanggal)
+  const catatan = typeof body.catatan === 'string' ? body.catatan.trim() : 'Barang masuk'
 
-        for (const it of items) {
-          await tx.bahanBaku.update({
-            where: { id: it.id_barang },
-            data: { stokTotal: { increment: it.jumlah } },
-          })
-          await tx.stockMovement.create({
-            data: { bahanId: it.id_barang, userId, tipe: 'IN', jumlah: it.jumlah, catatan },
-          })
-        }
-        return createdId
+  const firstRestockId = await prisma.$transaction(async tx => {
+    if (idPesanan !== null) {
+      const upd = await tx.pesananBelanja.updateMany({
+        where: { id: idPesanan, status: 'MENUNGGU' },
+        data: { status: 'SELESAI' },
       })
-
-      const all = await listBarangMasuk()
-      sendJson(res, 201, all.find(m => m.id === firstRestockId))
-      return true
+      if (upd.count === 0) throw new HttpError(400, 'Pesanan tidak ditemukan atau sudah selesai')
     }
-  }
-  return false
-}
+
+    const byToko = new Map<number, FlowInput[]>()
+    for (const it of items) {
+      const tId = it.id_toko ?? fallbackToko ?? firstToko
+      if (!tId) throw new HttpError(400, 'Toko tidak ditemukan')
+      const arr = byToko.get(tId) ?? []
+      arr.push(it)
+      byToko.set(tId, arr)
+    }
+
+    let createdId = 0
+    for (const [tokoId, group] of byToko) {
+      const restock = await tx.restock.create({
+        data: {
+          tokoId,
+          userId,
+          tanggal,
+          RestockItem: {
+            create: group.map(g => ({
+              bahanId: g.id_barang,
+              jumlah: g.jumlah,
+              jumlahTersisa: g.jumlah,
+              harga: g.harga,
+            })),
+          },
+        },
+      })
+      if (!createdId) createdId = restock.id
+    }
+
+    for (const it of items) {
+      await tx.bahanBaku.update({
+        where: { id: it.id_barang },
+        data: { stokTotal: { increment: it.jumlah } },
+      })
+      await tx.stockMovement.create({
+        data: { bahanId: it.id_barang, userId, tipe: 'IN', jumlah: it.jumlah, catatan },
+      })
+    }
+    return createdId
+  })
+
+  const all = await listBarangMasuk()
+  res.status(201).json(all.find(m => m.id === firstRestockId))
+})

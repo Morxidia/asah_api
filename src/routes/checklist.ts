@@ -1,102 +1,81 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
-
+import { Router } from 'express'
+import Joi from 'joi'
 import { prisma } from '../prisma.ts'
+import { allowRoles, requireAuth } from '../auth.ts'
+import { HttpError, parsePositiveInt, validateBody } from '../http.ts'
 
-import {
-  HttpError,
-  parsePositiveInt,
-  readJson,
-  requireNonEmptyString,
-  sendJson,
-} from '../http.ts'
+const checklistSchema = Joi.object<{ teks: string }>({
+  teks: Joi.string().trim().required(),
+})
 
-export async function handleChecklist(
-  method: string,
-  segments: string[],
-  req: IncomingMessage,
-  res: ServerResponse
-): Promise<boolean> {
-  if (segments[0] !== 'checklist') return false
+export const checklistRouter = Router()
 
-  // GET /api/checklist
-  if (method === 'GET' && segments.length === 1) {
-    const rows = await prisma.checklistItem.findMany({
-      orderBy: { id: 'asc' },
-    })
+checklistRouter.use(requireAuth)
 
-    sendJson(res, 200, rows)
-    return true
+// GET /api/checklist
+checklistRouter.get('/', allowRoles('LOGISTIK', 'MANAJEMEN'), async (_req, res) => {
+  const rows = await prisma.checklistItem.findMany({
+    orderBy: { id: 'asc' },
+  })
+  res.json(rows)
+})
+
+// POST /api/checklist
+checklistRouter.post('/', allowRoles('LOGISTIK'), async (req, res) => {
+  const { teks } = validateBody(req, checklistSchema)
+
+  const exists = await prisma.checklistItem.findFirst({
+    where: {
+      teks: {
+        equals: teks,
+        mode: 'insensitive',
+      },
+    },
+    select: { id: true },
+  })
+
+  if (exists) {
+    throw new HttpError(409, 'Item itu sudah ada di checklist.')
   }
 
-  // POST /api/checklist
-  if (method === 'POST' && segments.length === 1) {
-    const body = await readJson<{ teks?: unknown }>(req)
-    const teks = requireNonEmptyString(body.teks, 'Teks checklist')
-
-    const exists = await prisma.checklistItem.findFirst({
-      where: {
-        teks: {
-          equals: teks,
-          mode: 'insensitive',
-        },
-      },
-      select: { id: true },
+  try {
+    const created = await prisma.checklistItem.create({
+      data: { teks },
     })
-
-    if (exists) {
+    res.status(201).json(created)
+  } catch (error) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'P2002'
+    ) {
       throw new HttpError(409, 'Item itu sudah ada di checklist.')
     }
+    throw error
+  }
+})
 
-    try {
-      const created = await prisma.checklistItem.create({
-        data: { teks },
-      })
+// PATCH /api/checklist/:id/toggle
+checklistRouter.patch('/:id/toggle', allowRoles('LOGISTIK'), async (req, res) => {
+  const id = parsePositiveInt(req.params.id, 'ID checklist')
 
-      sendJson(res, 201, created)
-      return true
-    } catch (error) {
-      if (
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        error.code === 'P2002'
-      ) {
-        throw new HttpError(409, 'Item itu sudah ada di checklist.')
-      }
+  const current = await prisma.checklistItem.findUnique({
+    where: { id },
+  })
 
-      throw error
-    }
+  if (!current) {
+    throw new HttpError(404, 'Item checklist tidak ditemukan')
   }
 
-  // PATCH /api/checklist/:id/toggle
-  if (
-    method === 'PATCH' &&
-    segments.length === 3 &&
-    segments[2] === 'toggle'
-  ) {
-    const id = parsePositiveInt(segments[1], 'ID checklist')
+  const updated = await prisma.checklistItem.update({
+    where: { id },
+    data: { selesai: !current.selesai },
+  })
 
-    const current = await prisma.checklistItem.findUnique({
-      where: { id },
-    })
-
-    if (!current) {
-      throw new HttpError(404, 'Item checklist tidak ditemukan')
-    }
-
-    const updated = await prisma.checklistItem.update({
-      where: { id },
-      data: { selesai: !current.selesai },
-    })
-
-    sendJson(res, 200, {
-      id: updated.id,
-      teks: updated.teks,
-      selesai: updated.selesai,
-    })
-
-    return true
-  }
-
-  return false
-}
+  res.json({
+    id: updated.id,
+    teks: updated.teks,
+    selesai: updated.selesai,
+  })
+})

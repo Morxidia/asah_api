@@ -1,289 +1,66 @@
-
 import dotenv from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'node:http'
+import express from 'express'
+import type { NextFunction, Request, Response } from 'express'
 
-import { HttpError, sendError, sendJson } from './http.ts'
-import { authenticate, requireAnyRole } from './auth.ts'
-import type { AuthUser } from './auth.ts'
+import { HttpError, sendError } from './http.ts'
+import { authRouter } from './routes/auth.ts'
+import { barangRouter } from './routes/barang.ts'
+import { chatRouter } from './routes/chat.ts'
+import { checklistRouter } from './routes/checklist.ts'
+import { flowRouter } from './routes/flow.ts'
+import { kitchenRouter } from './routes/kitchen.ts'
+import { tokoRouter } from './routes/toko.ts'
 
-import { handleAuth } from './routes/auth.ts'
-import { handleBarang } from './routes/barang.ts'
-import { handleChat } from './routes/chat.ts'
-import { handleChecklist } from './routes/checklist.ts'
-import { handleFlow } from './routes/flow.ts'
-import { handleKitchen } from './routes/kitchen.ts'
-import { handleToko } from './routes/toko.ts'
-
-// Memuat environment variable dari server/.env
+// Memuat environment variable dari .env
 dotenv.config({
   path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env'),
 })
 
-type AppRole = AuthUser['role']
+export const app = express()
 
-const ALL_ROLES: readonly AppRole[] = [
-  'KOKI',
-  'LOGISTIK',
-  'MANAJEMEN',
-]
-
-const KOKI_MANAJEMEN: readonly AppRole[] = [
-  'KOKI',
-  'MANAJEMEN',
-]
-
-const LOGISTIK_MANAJEMEN: readonly AppRole[] = [
-  'LOGISTIK',
-  'MANAJEMEN',
-]
-
-function rolesForRequest(
-  method: string,
-  segments: string[]
-): readonly AppRole[] | null {
-  const [resource, id, sub, , action] = segments
-
-  // AUTH
-  if (
-    resource === 'auth' &&
-    method === 'GET' &&
-    segments.length === 2 &&
-    id === 'me'
-  ) {
-    return ALL_ROLES
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key')
+  if (req.method === 'OPTIONS') {
+    res.sendStatus(204)
+    return
   }
+  next()
+})
 
-  // MASTER BAHAN
-  if (resource === 'barang') {
-    if (method === 'GET' && segments.length === 1) {
-      return ALL_ROLES
-    }
+app.use(express.json({ limit: '1mb' }))
 
-    if (method === 'POST' && segments.length === 1) {
-      return ['MANAJEMEN']
-    }
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true })
+})
 
-    if (
-      method === 'PUT' &&
-      segments.length === 3 &&
-      sub === 'toko'
-    ) {
-      return ['MANAJEMEN']
-    }
+app.use('/api/auth', authRouter)
+app.use('/api/toko', tokoRouter)
+app.use('/api/barang', barangRouter)
+app.use('/api', flowRouter)
+app.use('/api/barang-digunakan', kitchenRouter)
+app.use('/api/checklist', checklistRouter)
+app.use('/api/chat', chatRouter)
 
-    if (method === 'DELETE' && segments.length === 2) {
-      return ['MANAJEMEN']
-    }
-  }
+app.use('/api', (req, _res, next) => {
+  next(new HttpError(404, `Rute ${req.method} ${req.originalUrl.split('?')[0]} tidak ditemukan`))
+})
 
-  // SUPPLIER
-  if (resource === 'toko') {
-    if (method === 'GET' && segments.length === 1) {
-      return ALL_ROLES
-    }
+app.use((_req, _res, next) => {
+  next(new HttpError(404, 'Endpoint tidak ditemukan'))
+})
 
-    if (
-      method === 'POST' &&
-      segments.length === 1
-    ) {
-      return ['MANAJEMEN']
-    }
-
-    if (
-      method === 'PUT' &&
-      segments.length === 2
-    ) {
-      return ['MANAJEMEN']
-    }
-
-    if (
-      method === 'POST' &&
-      segments.length === 3 &&
-      sub === 'barang'
-    ) {
-      return ['MANAJEMEN']
-    }
-
-    if (
-      method === 'DELETE' &&
-      segments.length === 4 &&
-      sub === 'barang'
-    ) {
-      return ['MANAJEMEN']
-    }
-  }
-
-  // PESANAN
-  if (resource === 'pesanan') {
-    if (method === 'GET' && segments.length === 1) {
-      return ALL_ROLES
-    }
-
-    if (method === 'POST' && segments.length === 1) {
-      return KOKI_MANAJEMEN
-    }
-
-    if (
-      method === 'POST' &&
-      segments.length === 2 &&
-      id === 'auto-low-stock'
-    ) {
-      return KOKI_MANAJEMEN
-    }
-
-    if (
-      method === 'PATCH' &&
-      segments.length === 5 &&
-      sub === 'items' &&
-      action === 'check'
-    ) {
-      return ['LOGISTIK']
-    }
-
-    if (method === 'DELETE' && segments.length === 2) {
-      return KOKI_MANAJEMEN
-    }
-  }
-
-  // PENERIMAAN BARANG
-  if (resource === 'barang-masuk' && segments.length === 1) {
-    if (method === 'GET' || method === 'POST') {
-      return LOGISTIK_MANAJEMEN
-    }
-  }
-
-  // CHECKLIST
-  if (resource === 'checklist') {
-    if (method === 'GET' && segments.length === 1) {
-      return LOGISTIK_MANAJEMEN
-    }
-
-    if (method === 'POST' && segments.length === 1) {
-      return ['LOGISTIK']
-    }
-
-    if (
-      method === 'PATCH' &&
-      segments.length === 3 &&
-      sub === 'toggle'
-    ) {
-      return ['LOGISTIK']
-    }
-  }
-
-  // STOK HARIAN
-  if (resource === 'barang-digunakan' && segments.length === 1) {
-    if (method === 'GET' || method === 'POST') {
-      return KOKI_MANAJEMEN
-    }
-  }
-
-  // AI PROCUREMENT
-  if (
-    resource === 'chat' &&
-    method === 'POST' &&
-    segments.length === 1
-  ) {
-    return KOKI_MANAJEMEN
-  }
-
-  return null
-}
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  sendError(res, err)
+})
 
 const port = Number(process.env.PORT ?? 3000)
 
-const server = createServer(async (req, res) => {
-  try {
-    // Menangani CORS preflight request
-    if (req.method === 'OPTIONS') {
-      sendJson(res, 204, {})
-      return
-    }
-
-    const url = new URL(
-      req.url ?? '/',
-      `http://${req.headers.host ?? 'localhost'}`
-    )
-
-    const method = req.method ?? 'GET'
-
-    // Endpoint pemeriksaan server (publik)
-    if (url.pathname === '/api/health') {
-      sendJson(res, 200, { ok: true })
-      return
-    }
-
-    // Memastikan URL menggunakan prefix API
-    if (!url.pathname.startsWith('/api/')) {
-      throw new HttpError(404, 'Endpoint tidak ditemukan')
-    }
-
-    const segments = url.pathname
-      .slice('/api/'.length)
-      .split('/')
-      .filter(Boolean)
-
-    // Endpoint login dapat diakses tanpa token
-    const isLogin =
-  method === 'POST' &&
-  segments.length === 2 &&
-  segments[0] === 'auth' &&
-  segments[1] === 'login'
-
-// Login merupakan satu-satunya endpoint selain health
-// yang boleh diakses tanpa JWT.
-if (isLogin) {
-  const handled = await handleAuth(method, segments, req, res)
-
-  if (!handled) {
-    throw new HttpError(404, 'Endpoint tidak ditemukan')
-  }
-
-  return
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  app.listen(port, () => {
+    console.log(`Sultaf Inventory API listening on http://localhost:${port}`)
+  })
 }
-
-// Semua endpoint lainnya wajib memiliki JWT valid.
-const authUser = await authenticate(req)
-
-// Periksa izin role sebelum menjalankan handler.
-const allowedRoles = rolesForRequest(method, segments)
-
-if (!allowedRoles) {
-  throw new HttpError(
-    404,
-    `Rute ${method} ${url.pathname} tidak ditemukan`
-  )
-}
-
-requireAnyRole(authUser, allowedRoles)
-
-const userId = authUser.id
-
-    // Meneruskan permintaan ke route yang sesuai
-    const handled =
-      (await handleAuth(method, segments, req, res)) ||
-      (await handleToko(method, segments, req, res)) ||
-      (await handleBarang(method, segments, req, res)) ||
-      (await handleFlow(method, segments, req, res, userId)) ||
-      (await handleKitchen(method, segments, req, res, userId)) ||
-      (await handleChecklist(method, segments, req, res)) ||
-      (await handleChat(method, segments, req, res, userId))
-
-    if (!handled) {
-      throw new HttpError(
-        404,
-        `Rute ${method} ${url.pathname} tidak ditemukan`
-      )
-    }
-  } catch (err) {
-    sendError(res, err)
-  }
-})
-
-server.listen(port, () => {
-  console.log(
-    `Sultaf Inventory API listening on http://localhost:${port}`
-  )
-})

@@ -1,6 +1,6 @@
 # Sultaf Inventory API
 
-REST API for kitchen inventory, suppliers, purchasing, stock usage, and checklists. Built with Node.js (native TypeScript), Prisma, and PostgreSQL.
+REST API for kitchen inventory, suppliers, purchasing, stock usage, and checklists. Built with Express 5, Joi, Prisma, and PostgreSQL (Node.js native TypeScript).
 
 ## Quick Database Init
 
@@ -104,6 +104,8 @@ Returns `{ "user": { "id", "nama", "username", "role" } }`.
 | Method | Path | Roles | Body / Notes |
 |--------|------|-------|--------------|
 | `GET` | `/api/barang` | All | List active items (`aktif = true`) with linked suppliers |
+| `GET` | `/api/barang/:id` | All | Get detail of one active item with linked suppliers |
+| `GET` | `/api/barang/:id/toko/:tokoId/harga` | All | Get latest restock price (`harga`, `tanggal`) for an active item at a specific supplier (`null` if never restocked) |
 | `POST` | `/api/barang` | `MANAJEMEN` | `{ nama, jenis, stock (>=0), min_stok (>0), satuan, toko_ids: number[] }` |
 | `PUT` | `/api/barang/:id/toko` | `MANAJEMEN` | `{ toko_ids: number[] }` — replaces supplier list for active item |
 | `DELETE` | `/api/barang/:id` | `MANAJEMEN` | Soft-deletes item (`aktif = false`); keeps historical records intact |
@@ -123,10 +125,12 @@ Returns `{ "user": { "id", "nama", "username", "role" } }`.
 | Method | Path | Roles | Body / Notes |
 |--------|------|-------|--------------|
 | `GET` | `/api/pesanan` | All | List purchase orders |
-| `POST` | `/api/pesanan` | `KOKI`, `MANAJEMEN` | `{ id_toko?, tanggal? ("YYYY-MM-DD"), catatan?, items: [{ id_barang, id_toko?, jumlah (>0), estimasi_harga_satuan? }] }` |
-| `POST` | `/api/pesanan/auto-low-stock` | `KOKI`, `MANAJEMEN` | Auto-creates order for items where `stokTotal <= stokMinimum` |
+| `GET` | `/api/pesanan/:id` | All | Get detail of one purchase order |
+| `POST` | `/api/pesanan` | `KOKI`, `MANAJEMEN` | `{ id_toko?, tanggal? ("YYYY-MM-DD"), catatan?, items: [...] }`. Always starts as `draft` |
+| `POST` | `/api/pesanan/auto-low-stock` | `KOKI`, `MANAJEMEN` | Auto-creates `draft` order for items where `stokTotal <= stokMinimum` |
 | `PATCH` | `/api/pesanan/:id/items/:barangId/check` | `LOGISTIK` | Toggles `is_checked` on an order item |
-| `DELETE` | `/api/pesanan/:id` | `KOKI`, `MANAJEMEN` | Hard-deletes `PesananItem` + `PesananBelanja` when `status = 'MENUNGGU'` (`400` if `SELESAI`) |
+| `PATCH` | `/api/pesanan/:id/status` | Role-based | `{ status: "draft" \| "ordered" \| "completed" \| "cancelled" }`: `MANAJEMEN` (`draft` → `ordered`/`cancelled`, `ordered` → `cancelled`), `KOKI` (`draft` → `cancelled` only), `LOGISTIK` (`ordered` → `completed` only) |
+| `DELETE` | `/api/pesanan/:id` | `KOKI`, `MANAJEMEN` | `KOKI` can delete `draft` only; `MANAJEMEN` can delete `draft` or `ordered` |
 
 ### Barang Masuk (`/api/barang-masuk`)
 
@@ -154,7 +158,7 @@ Returns `{ "user": { "id", "nama", "username", "role" } }`.
 
 | Method | Path | Roles | Body / Notes |
 |--------|------|-------|--------------|
-| `POST` | `/api/chat` | `KOKI`, `MANAJEMEN` | `{ pesan: string }` — queries DB for low-stock/order info |
+| `POST` | `/api/chat` | `KOKI`, `MANAJEMEN` | `{ pesan (1–1000 chars), conversationId? }` — AI/AE procurement & DB assistant (`503` if AE unavailable) |
 
 ---
 

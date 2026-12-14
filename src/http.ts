@@ -1,4 +1,5 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { Request, Response } from 'express'
+import type Joi from 'joi'
 
 export class HttpError extends Error {
   status: number
@@ -8,74 +9,47 @@ export class HttpError extends Error {
   }
 }
 
-export function sendJson(res: ServerResponse, status: number, data: unknown) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Key',
-  })
-  res.end(JSON.stringify(data))
-}
-
-export function sendError(res: ServerResponse, err: unknown) {
+export function sendError(res: Response, err: unknown) {
   if (err instanceof HttpError) {
-    return sendJson(res, err.status, { error: err.message })
+    return res.status(err.status).json({ error: err.message })
+  }
+  if (typeof err === 'object' && err !== null && 'type' in err) {
+    if (err.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'Payload terlalu besar' })
+    }
+    if (err.type === 'entity.parse.failed') {
+      return res.status(400).json({ error: 'Format JSON tidak valid' })
+    }
   }
   const message = err instanceof Error ? err.message : 'Terjadi kesalahan server'
   if (message.includes('UNIQUE constraint failed')) {
-    return sendJson(res, 409, { error: 'Data dengan nama yang sama sudah ada.' })
+    return res.status(409).json({ error: 'Data dengan nama yang sama sudah ada.' })
   }
   if (message.includes('FOREIGN KEY constraint failed')) {
-    return sendJson(res, 400, { error: 'Referensi data (toko/barang/pesanan) tidak valid.' })
+    return res.status(400).json({ error: 'Referensi data (toko/barang/pesanan) tidak valid.' })
   }
   console.error(err)
-  return sendJson(res, 500, { error: message })
+  return res.status(500).json({ error: message })
 }
 
-export async function readJson<T>(req: IncomingMessage): Promise<T> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    size += buf.length
-    if (size > 1_000_000) throw new HttpError(413, 'Payload terlalu besar')
-    chunks.push(buf)
+export function validateBody<T>(req: Request, schema: Joi.ObjectSchema<T>): T {
+  if (typeof req.body !== 'object' || req.body === null || Array.isArray(req.body)) {
+    throw new HttpError(400, 'Body JSON wajib diisi')
   }
-  const raw = Buffer.concat(chunks).toString('utf8').trim()
-  if (!raw) throw new HttpError(400, 'Body JSON wajib diisi')
-  try {
-    return JSON.parse(raw) as T
-  } catch {
-    throw new HttpError(400, 'Format JSON tidak valid')
+  const { error, value } = schema.validate(req.body, {
+    abortEarly: true,
+    stripUnknown: true,
+  })
+  if (error) {
+    throw new HttpError(400, error.details[0]?.message ?? 'Input tidak valid')
   }
+  return value
 }
 
-export function parsePositiveInt(value: string, label: string): number {
+export function parsePositiveInt(value: unknown, label: string): number {
   const num = Number(value)
   if (!Number.isInteger(num) || num <= 0) {
     throw new HttpError(400, `${label} tidak valid`)
-  }
-  return num
-}
-
-export function requireNonEmptyString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new HttpError(400, `${label} wajib diisi`)
-  }
-  return value.trim()
-}
-
-export function requireNumber(value: unknown, label: string, minValue: number, inclusive = true): number {
-  const num = Number(value)
-  if (typeof value === 'boolean' || value === '' || value === null || Number.isNaN(num)) {
-    throw new HttpError(400, `${label} harus berupa angka`)
-  }
-  if (inclusive ? num < minValue : num <= minValue) {
-    throw new HttpError(
-      400,
-      `${label} harus ${inclusive ? 'minimal' : 'lebih dari'} ${minValue}`
-    )
   }
   return num
 }
