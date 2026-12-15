@@ -12,9 +12,13 @@ export function productCategory(message: string): string[] {
   return [q.trim()]
 }
 
-export async function publicCandidates(message: string, requestId: string, signal: AbortSignal): Promise<string> {
+type SupplierChoice = { supplierId: number; label: string }
+
+export function publicCandidates(message: string, requestId: string, signal: AbortSignal): Promise<string>
+export function publicCandidates(message: string, requestId: string, signal: AbortSignal, compact: true): Promise<SupplierChoice | null>
+export async function publicCandidates(message: string, requestId: string, signal: AbortSignal, compact = false): Promise<string | SupplierChoice | null> {
   const terms = productCategory(message)
-  if (!terms[0]) return ''
+  if (!terms[0]) return compact ? null : ''
   const stores = await prisma.toko.findMany({
     where: { publicId: { not: null } }, orderBy: { publicId: 'asc' },
   })
@@ -24,7 +28,7 @@ export async function publicCandidates(message: string, requestId: string, signa
     return terms.some(term => products.includes(term))
       || store.nama.toLowerCase().includes(message.toLowerCase())
   }).slice(0, 10)
-  if (!selected.length) return ''
+  if (!selected.length) return compact ? null : ''
   let ordered = selected.slice(0, 5)
   try {
     const result = await callAe('supplier/grounded', {
@@ -47,21 +51,52 @@ export async function publicCandidates(message: string, requestId: string, signa
   } catch {
     // A sourced candidate list stays usable when the narrative provider is unavailable.
   }
-  return '\n\nKandidat usaha dari sumber publik. Harga dan ketersediaan perlu konfirmasi.'
-    + '\n'
-    + ordered.map(store => {
+  const number = new Intl.NumberFormat('id-ID')
+  if (compact) {
+    const rated = [...selected].filter(store => store.ratingPublik !== null).sort(
+      (a, b) => Number(b.ratingPublik) - Number(a.ratingPublik)
+        || Number(b.jumlahPenilaian ?? 0) - Number(a.jumlahPenilaian ?? 0),
+    )
+    const store = rated[0] ?? ordered[0]
+    const rating = store.ratingPublik === null ? 'rating belum tersedia'
+      : number.format(Number(store.ratingPublik)) + '/5'
+        + (store.jumlahPenilaian == null ? '' : ', ' + number.format(Number(store.jumlahPenilaian)) + ' penilaian')
+    return { supplierId: store.id, label: store.nama + ' (kandidat publik, ' + rating + ')' }
+  }
+  const sources: string[] = []
+  const listings = ordered.map((store, index) => {
       const profile = store.profilPublik as Record<string, unknown>
-      const nlp = store.nlpRingkasan as Record<string, unknown> | null
       const summary = store.llmRingkasan as { strengths?: string[]; cautions?: string[] } | null
+      const products = String(profile.produk_bukti || '').split('|').join(', ')
       const rating = store.ratingPublik !== null
-        ? 'Rating snapshot sumber ' + store.ratingPublik + '/5 (' + store.jumlahPenilaian
-          + ' entri), diakses ' + store.tanggalAkses?.toISOString().slice(0, 10)
+        ? number.format(Number(store.ratingPublik)) + '/5'
+          + (store.jumlahPenilaian == null ? '' : ' (' + number.format(store.jumlahPenilaian) + ' entri)')
+          + (store.tanggalAkses ? ', diakses ' + store.tanggalAkses.toISOString().slice(0, 10) : '')
         : 'Rating belum tersedia'
-      return '• ' + store.nama + ' — ' + profile.produk_bukti + '\n  ' + rating
-        + (nlp?.annotationCount ? '\n  NLP eksperimen pada ' + nlp.annotationCount
-          + ' anotasi parafrasa. Aspek positif teranotasi: ' + (summary?.strengths?.join(', ') || 'belum terpilih')
-          + (summary?.cautions?.length ? '. Catatan negatif teranotasi: ' + summary.cautions.join(', ') : '') : '')
-        + '\n  Sumber profil: ' + store.linkToko
-        + (store.urlRating && store.urlRating !== store.linkToko ? '\n  Sumber rating: ' + store.urlRating : '')
-    }).join('\n')
+      const position = index + 1
+      if (store.linkToko) sources.push(position + '. Profil — ' + store.linkToko)
+      if (store.urlRating && store.urlRating !== store.linkToko) {
+        sources.push(position + '. Rating — ' + store.urlRating)
+      }
+      return [
+        position + '. ' + store.nama,
+        products ? '   Produk — ' + products : null,
+        '   ' + rating,
+        summary?.strengths?.length ? '   Ulasan positif — ' + summary.strengths.join(', ') : null,
+        summary?.cautions?.length ? '   Keluhan — ' + summary.cautions.join(', ') : null,
+      ].filter(Boolean).join('\n')
+  })
+  return '\n\nKandidat dari direktori publik\n\n' + listings.join('\n\n')
+    + '\n\nRating dicatat saat sumber diakses. Konfirmasi harga dan ketersediaan ke toko.'
+    + (sources.length ? '\n\nSumber\n' + sources.join('\n') : '')
+}
+
+export async function recommendCartSupplier(materialName: string, materialId: number | null, requestId: string, signal: AbortSignal) {
+  const candidate = await publicCandidates(materialName, requestId, signal, true)
+  if (candidate || materialId === null) return candidate
+  const link = await prisma.bahanToko.findFirst({
+    where: { bahanId: materialId }, orderBy: [{ Toko: { nama: 'asc' } }, { tokoId: 'asc' }],
+    select: { Toko: { select: { id: true, nama: true } } },
+  })
+  return link ? { supplierId: link.Toko.id, label: link.Toko.nama + ' (supplier terdaftar, rating belum tersedia)' } : null
 }

@@ -230,6 +230,36 @@ model User {
   Restock        Restock[]
   SisaStok       SisaStok[]
   StockMovement  StockMovement[]
+  ChatCart       ChatCart[]
+}
+
+model ChatCart {
+  id                Int            @id @default(autoincrement())
+  userId            Int
+  conversationId    String         @db.VarChar(80)
+  version           Int            @default(0)
+  telegramTicket    String?
+  telegramCode      String?
+  telegramExpiresAt DateTime?
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items             ChatCartItem[]
+
+  @@unique([userId, conversationId])
+}
+
+model ChatCartItem {
+  id           Int      @id @default(autoincrement())
+  cartId       Int
+  materialId   Int?
+  materialName String   @db.VarChar(150)
+  quantity     Decimal  @db.Decimal(12, 3)
+  unit         String   @db.VarChar(40)
+  supplierId   Int?
+  supplierName String? @db.VarChar(150)
+  supplierPublic Boolean @default(false)
+  cart         ChatCart @relation(fields: [cartId], references: [id], onDelete: Cascade)
+
+  @@index([cartId])
 }
 
 enum Kategori {
@@ -274,4 +304,18 @@ enum PesananStatus {
   MENUNGGU
   SELESAI
   DIBATALKAN
+}
+
+model ChatPurchaseRequest {
+  id Int @id @default(autoincrement())
+  userId Int
+  conversationId String @db.VarChar(80)
+  cartVersion Int
+  snapshot Json
+  status String @default("PENDING")
+  reviewedBy Int?
+  reviewedAt DateTime?
+  createdAt DateTime @default(now())
+  @@unique([userId, conversationId, cartVersion])
+  @@index([status, createdAt])
 }

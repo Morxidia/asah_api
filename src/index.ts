@@ -11,6 +11,7 @@ import { chatRouter } from './routes/chat.ts'
 import { checklistRouter } from './routes/checklist.ts'
 import { flowRouter } from './routes/flow.ts'
 import { kitchenRouter } from './routes/kitchen.ts'
+import { stockForecastRouter } from './routes/stockForecast.ts'
 import { tokoRouter } from './routes/toko.ts'
 
 // Memuat environment variable dari .env
@@ -40,6 +41,7 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/auth', authRouter)
 app.use('/api/toko', tokoRouter)
 app.use('/api/barang', barangRouter)
+app.use('/api/v1/inventory/forecast', stockForecastRouter)
 app.use('/api', flowRouter)
 app.use('/api/barang-digunakan', kitchenRouter)
 app.use('/api/checklist', checklistRouter)

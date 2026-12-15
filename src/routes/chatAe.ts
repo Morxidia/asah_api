@@ -2,12 +2,39 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-type Decision = { action: string; message: string; source_type?: string }
-type Context = { messages: string[] }
+export type CartDecisionItem = { material: string; quantity?: number; unit?: string; supplier?: string }
+
+export type Decision = {
+  action: string
+  message: string
+  source_type?: string
+  routing_source?: string
+  routing_provider?: string
+  cart_item?: CartDecisionItem
+  cart_items?: CartDecisionItem[]
+}
+export type PendingBatch = { parts: string[]; missingIndex: number; material: string; unit: string; expiresAt: number }
+
+export type SupplierOffer = { version: number; choices: { itemId: number; supplierId: number }[]; expiresAt: number }
+
+export type Context = {
+  messages: string[]
+  previousAssistantReply?: string
+  previousAction?: string
+  pendingPurchase?: string[]
+  pendingBatch?: PendingBatch
+  supplierOffer?: SupplierOffer
+  forecastMaterials?: string[]
+  recipeDraft?: { name: string; quantity: number; unit: string; supplier_name: string | null }[]
+  recipeDraftImported?: boolean
+  lastDraft?: string
+  telegram?: { requestId?: number; id: string; code: string; expiresAt: number }
+}
 const actions = new Set([
   'catalog', 'available', 'empty', 'low', 'stock', 'menu_impact', 'menu_list',
   'supplier', 'orders', 'incoming', 'usage', 'draft', 'knowledge', 'forecast',
   'menu_sales', 'greeting', 'telegram', 'clarify', 'out_of_scope', 'unavailable',
+  'cart_add', 'cart_remove', 'cart_update', 'cart_show', 'cart_telegram', 'cart_apply_supplier_offer', 'cart_import_recipe', 'cart_submit_request',
 ])
 const queues = new Map<string, Promise<unknown>>()
 
@@ -25,6 +52,46 @@ export async function withConversation<T>(
       const saved = JSON.parse(await readFile(path, 'utf8'))
       if (Array.isArray(saved.messages)) {
         context.messages = saved.messages.filter((item: unknown) => typeof item === 'string').slice(-6)
+      }
+      if (typeof saved.previousAssistantReply === 'string') {
+        context.previousAssistantReply = saved.previousAssistantReply.slice(0, 1200)
+      }
+      if (actions.has(saved.previousAction) || saved.previousAction === 'forecast_demo') {
+        context.previousAction = saved.previousAction
+      }
+      if (Array.isArray(saved.pendingPurchase)) {
+        context.pendingPurchase = saved.pendingPurchase.filter(
+          (item: unknown): item is string => typeof item === 'string' && item.length > 0 && item.length <= 150,
+        ).slice(0, 6)
+      }
+      const batch = saved.pendingBatch
+      if (Array.isArray(batch?.parts) && batch.parts.length >= 2 && batch.parts.length <= 10
+        && batch.parts.every((part: unknown) => typeof part === 'string' && part.length > 0 && part.length <= 500)
+        && Number.isInteger(batch.missingIndex) && batch.missingIndex >= 0 && batch.missingIndex < batch.parts.length
+        && typeof batch.material === 'string' && typeof batch.unit === 'string' && batch.expiresAt > Date.now()) {
+        context.pendingBatch = batch
+      }
+      const offer = saved.supplierOffer
+      if (offer?.expiresAt > Date.now() && Number.isSafeInteger(offer.version) && Array.isArray(offer.choices)
+        && offer.choices.length <= 30 && offer.choices.every((choice: SupplierOffer['choices'][number]) =>
+          choice && Number.isSafeInteger(choice.itemId) && Number.isSafeInteger(choice.supplierId))) {
+        context.supplierOffer = offer
+      }
+      if (Array.isArray(saved.forecastMaterials)) {
+        context.forecastMaterials = saved.forecastMaterials.filter(
+          (name: unknown) => typeof name === 'string' && name.length > 0 && name.length <= 150,
+        ).slice(0, 8)
+      }
+      if (Array.isArray(saved.recipeDraft) && saved.recipeDraft.length <= 100
+        && saved.recipeDraft.every((item: any) => typeof item.name === 'string' && item.name.length <= 150
+          && Number.isFinite(item.quantity) && item.quantity > 0 && typeof item.unit === 'string')) {
+        context.recipeDraft = saved.recipeDraft
+        context.recipeDraftImported = saved.recipeDraftImported === true
+      }
+      if (typeof saved.lastDraft === 'string') context.lastDraft = saved.lastDraft
+      if (typeof saved.telegram?.id === 'string' && typeof saved.telegram.code === 'string'
+        && Number.isFinite(saved.telegram.expiresAt) && saved.telegram.expiresAt > Date.now()) {
+        context.telegram = saved.telegram
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -58,15 +125,32 @@ export async function callAe(
 }
 
 export async function interpret(
-  message: string, recent: string[], requestId: string, signal: AbortSignal,
+  message: string, context: Context, requestId: string, signal: AbortSignal, purchaseParts?: string[],
 ): Promise<Decision> {
-  const result = await callAe('assistant/interpret', {
-    message, recent_requests: recent, routing_mode: 'actions',
-  }, requestId, signal)
-  if (!actions.has(result.action) || typeof result.message !== 'string') {
-    throw new Error('Aksi AE invalid')
+  const payload = {
+    message, recent_requests: context.messages, routing_mode: 'actions', cart_enabled: true, public_supplier_directory: true,
+    has_recipe_draft: Boolean(context.recipeDraft?.length),
+    has_supplier_offer: context.previousAction === 'supplier' && Boolean(context.supplierOffer),
+    ...(purchaseParts?.length ? { purchase_parts: purchaseParts } : {}),
+    ...(context.previousAssistantReply ? { previous_assistant_reply: context.previousAssistantReply } : {}),
+    ...(context.previousAction ? { previous_action: context.previousAction === 'forecast_demo' ? 'forecast' : context.previousAction } : {}),
+    ...(context.forecastMaterials?.length ? { forecast_materials: context.forecastMaterials } : {}),
   }
-  return result as Decision
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await callAe('assistant/interpret', payload, requestId, signal)
+    if (actions.has(result.action) && result.action !== 'unavailable' && typeof result.message === 'string') {
+      return result as Decision
+    }
+    if (signal.aborted) break
+  }
+  throw new RoutingUnavailableError()
+}
+
+export class RoutingUnavailableError extends Error {
+  constructor() {
+    super('AE did not return a usable chat action')
+    this.name = 'RoutingUnavailableError'
+  }
 }
 
 export function materialUuid(id: number): string {
