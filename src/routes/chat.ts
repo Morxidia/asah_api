@@ -1,17 +1,23 @@
-import { randomUUID } from 'node:crypto'
+import { reviewCommand, submitCart } from './chatRequests.ts'
+import { createHash, randomUUID } from 'node:crypto'
 import { Router } from 'express'
 import Joi from 'joi'
-import { publicCandidates } from './supplierDirectory.ts'
-import { callAe, interpret, materialUuid, withConversation } from './chatAe.ts'
 import { allowRoles, requireAuth } from '../auth.ts'
+import { groupedPurchase, guidedPurchase, missingBatchQuantity, resumeBatch, stockQuestion } from './chatInventory.ts'
+import { forecastDemoEnabled, getStockForecast } from './stockForecast.ts'
+import { publicCandidates, recommendCartSupplier } from './supplierDirectory.ts'
+import { callAe, interpret, materialUuid, RoutingUnavailableError, withConversation } from './chatAe.ts'
+import { addCartBatch, answerCartAction, importRecipeCart, applySupplierOffer, cartSupplierTargets, claimCartTelegram, chatCartRouter, prepareCartTelegram, setCartSupplier, telegramPreviewText } from './chatCart.ts'
+import type { Context } from './chatAe.ts'
 import type { AuthUser } from '../auth.ts'
+import { Prisma } from '@prisma/client'
+
 import { prisma } from '../prisma.ts'
 import { validateBody } from '../http.ts'
 
-const chatSchema = Joi.object<{ pesan: string; conversationId: string }>({
-  pesan: Joi.string().trim().min(1).max(1000).required(),
-  conversationId: Joi.string().pattern(/^[a-zA-Z0-9_-]{1,80}$/).default('default'),
-})
+// The VPS still uses a Prisma client built before the active-material column.
+const activeMaterial = Prisma.dmmf.datamodel.models.find(model => model.name === 'BahanBaku')
+  ?.fields.some(field => field.name === 'aktif') ? { aktif: true } : undefined
 
 async function replyFromDatabase(pesan: string): Promise<string> {
   const q = pesan.toLowerCase()
@@ -23,7 +29,7 @@ async function replyFromDatabase(pesan: string): Promise<string> {
     q.includes('restock')
   ) {
     const bahans = await prisma.bahanBaku.findMany({
-      where: { aktif: true },
+      where: activeMaterial,
       select: {
         nama: true,
         stokTotal: true,
@@ -147,7 +153,7 @@ async function replyFromDatabase(pesan: string): Promise<string> {
 
   const [bahans, totalMenunggu] = await Promise.all([
     prisma.bahanBaku.findMany({
-      where: { aktif: true },
+      where: activeMaterial,
       select: {
         stokTotal: true,
         stokMinimum: true,
@@ -165,10 +171,16 @@ async function replyFromDatabase(pesan: string): Promise<string> {
   return `Ringkasan dapur saat ini: ${bahans.length} jenis barang (${totalMenipis} menipis), dan ${totalMenunggu} pesanan menunggu. Coba tanya tentang "stok menipis", "pesanan", "barang masuk", "barang digunakan", atau "toko".`
 }
 
+const chatSchema = Joi.object<{ pesan: string; conversationId: string }>({
+  pesan: Joi.string().trim().min(1).max(1000).required(),
+  conversationId: Joi.string().pattern(/^[a-zA-Z0-9_-]{1,80}$/).default('default'),
+})
+
 export const chatRouter = Router()
+chatRouter.use('/cart', chatCartRouter)
 
 chatRouter.post('/', requireAuth, allowRoles('KOKI', 'MANAJEMEN'), async (req, res) => {
-  const userId = (res.locals.authUser as AuthUser).id
+  const { id: userId, role } = res.locals.authUser as AuthUser
   const { pesan, conversationId: conversation } = validateBody(req, chatSchema)
   const requestId = randomUUID()
   res.setHeader('X-Request-ID', requestId)
@@ -177,11 +189,288 @@ chatRouter.post('/', requireAuth, allowRoles('KOKI', 'MANAJEMEN'), async (req, r
   const started = Date.now()
   try {
     const result = await withConversation(userId, conversation, async context => {
+      const incoming = incomingEntryReply(pesan, role)
+      if (incoming) {
+        return { jawaban: incoming, action: 'incoming', outcome: 'manual_entry_required' }
+      }
       const signal = AbortSignal.timeout(22000)
-      const decision = await interpret(pesan, context.messages, requestId, signal)
-      const data = await answerAction(decision, pesan, requestId, signal)
-      context.messages = [...context.messages, pesan.slice(0, 500)].slice(-6)
-      return { ...data, action: decision.action }
+      const reviewed = await reviewCommand(pesan, {id:userId,role}, context, requestId, signal)
+      if (reviewed) return reviewed
+      const importDraft = async (submit: boolean) => {
+        if (!context.recipeDraft?.length) return {action:'draft',outcome:'needs_clarification',
+          jawaban:'Belum ada draft resep di percakapan ini. Sebutkan menu dan jumlah porsi.'}
+        const imported = context.recipeDraftImported
+          ? await answerCartAction(userId,conversation,{action:'cart_show',message:''},pesan)
+          : await importRecipeCart(userId,conversation,context.recipeDraft)
+        context.recipeDraftImported = true
+        if (submit) return {...await submitCart(userId,conversation),cart:imported.cart}
+        return imported
+      }
+      if (/\b(?:keranja+ng|keranjang)\b/iu.test(pesan) && /\b(?:masuk(?:kan|in|an)?|jadikan|tambah(?:kan|in)?)\b/iu.test(pesan)
+        && context.recipeDraft?.length) {
+        return importDraft(/\b(?:manajemen|manajer|manager)\b/iu.test(pesan))
+      }
+      if (/\b(?:ajukan|kirim)\b.*\b(?:manajemen|manajer|manager)\b/iu.test(pesan)) {
+        return submitCart(userId,conversation)
+      }
+      if (role === 'KOKI' && /\b(?:kirim|pesan)\b.*\b(?:telegram|tele)\b/iu.test(pesan)) {
+        return submitCart(userId,conversation)
+      }
+      const telegram = await telegramCommand(pesan, context, requestId, signal, userId, conversation, role)
+      if (telegram) return telegram
+      const hasPortions = /\b\d{1,5}\s*(?:porsi|pax|orang)\b/iu.test(pesan)
+      const recipeRequest = /\b(?:masak|draft|draf|belanja|menu|resep)\b/iu.test(pesan)
+      if (process.env.SULTAF_LOCAL_DEMO_DATA === '1'
+        && (hasPortions || (recipeRequest && /\b(?:masak|resep)\s+/iu.test(pesan)))) {
+        const sessionId = createHash('sha256').update(userId + ':' + conversation).digest('hex')
+        const demo = await callAe('chat/respond', { message: pesan, session_id: sessionId }, requestId, signal)
+        if (typeof demo.answer === 'string') {
+          const lines = Array.isArray(demo.draft_display_items) ? demo.draft_display_items.map(item => {
+            const number = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 })
+            const amount = typeof item.quantity === 'number' ? number.format(item.quantity) + ' ' + item.unit : 'jumlah belum jelas'
+            const shop = item.supplier_name ?? 'supplier belum tersedia'
+            const price = item.estimated_cost_idr == null ? '' : ' · Rp' + number.format(item.estimated_cost_idr)
+            return '• ' + item.name + ': ' + amount + ' — ' + shop + price
+          }) : []
+          const sources = Array.isArray(demo.sources) ? demo.sources.map(item => item.source_id) : []
+          const summary = lines.length ? demo.answer.split('\n\n')[0].replace('sebelum dikirim', 'sebelum dipakai') : demo.answer
+          const answer = ['Data simulasi · resep dan penawaran paket Data Science', summary,
+            ...(lines.length ? [lines.join('\n')] : []),
+            ...(sources.length ? ['Sumber: ' + sources.join(', ')] : []),
+          ].join('\n\n')
+          context.previousAction = 'draft'
+          context.previousAssistantReply = answer.slice(0, 1200)
+          if (demo.outcome === 'draft_ready' && Array.isArray(demo.draft_display_items)
+            && demo.draft_display_items.every(item => typeof item.name === 'string' && Number.isFinite(item.quantity) && item.quantity > 0)) {
+            context.recipeDraft = demo.draft_display_items
+            context.recipeDraftImported = false
+          } else {
+            delete context.recipeDraft
+            delete context.recipeDraftImported
+          }
+          context.lastDraft = undefined
+          context.messages = [...context.messages, pesan.slice(0, 500)].slice(-6)
+          return { action: 'draft', outcome: demo.outcome, dataLabel: 'synthetic_demo',
+            jawaban: answer, sources: demo.sources, generationMode: demo.generation_mode }
+        }
+      }
+      if (/^(?:lihat|cek|tampilkan)\s+(?:isi\s+)?keranjang[.!?]?$/iu.test(pesan)) {
+        return answerCartAction(userId, conversation, { action: 'cart_show', message: '' }, pesan)
+      }
+      const acceptsSupplierOffer = /^(?:(?:oke|ok|iya|ya|sip)[,\s]+)?(?:sesuai|pakai|pilih|ikuti|gunakan)\s+(?:(?:sesuai|semua)\s+)?(?:rekomendasi|saran)(?:mu|\s+(?:mu|lu|kamu|tadi|itu|toko))?(?:\s+(?:aja|saja|ya))?[.!?]?$/iu.test(pesan)
+      const acceptSupplier = async () => {
+        const offer = context.previousAction === 'supplier' ? context.supplierOffer : undefined
+        delete context.supplierOffer
+        if (!offer) return { action: 'supplier', outcome: 'needs_clarification',
+          jawaban: 'Belum ada pilihan toko yang bisa diterapkan. Minta rekomendasi toko untuk keranjang dulu.' }
+        const result = await applySupplierOffer(userId, conversation, offer)
+        context.previousAction = result.outcome === 'cart_updated' ? 'cart_update' : 'supplier'
+        context.previousAssistantReply = result.jawaban.slice(0, 1200)
+        context.messages = [...context.messages, pesan.slice(0, 500)].slice(-6)
+        return result
+      }
+      if (acceptsSupplierOffer && context.previousAction === 'supplier') return acceptSupplier()
+      const supplierSelection = /^(?:pilih|pakai|gunakan)\s+(.+?)\s+untuk\s+(.+?)[.!?]?$/iu.exec(pesan)
+      if (supplierSelection) {
+        const [, supplier, material] = supplierSelection
+        const result = await setCartSupplier(userId, conversation, material, supplier)
+        context.previousAction = 'cart_update'
+        context.previousAssistantReply = result.jawaban.slice(0, 1200)
+        return result
+      }
+      const acceptsForecastAmounts = /^(?:(?:ya|oke|iya|sip)[, ]+)?(?:sesuai (?:rekomendasi|saran)(?:mu| (?:mu|lu|kamu|tadi))?|pakai (?:jumlah|angka|saran) (?:yang )?(?:tadi|rekomendasi))(?: (?:aja|saja|ya))?[.!]?$/iu.test(pesan)
+      if (acceptsForecastAmounts && ['forecast', 'forecast_demo'].includes(context.previousAction ?? '')) {
+        context.messages = [...context.messages, pesan.slice(0, 500)].slice(-6)
+        return { action: 'clarify', outcome: 'needs_clarification',
+          jawaban: 'Untuk belanja, tulis bahan dan jumlah yang kamu pilih. Contoh: “Beli Daging Kambing 2 kg”. Angka demo hanya untuk latihan.' }
+      }
+      const stock = stockQuestion(pesan)
+      if (stock !== null) {
+        const reply = await answerAction({ action: 'stock', message: stock }, pesan, requestId, signal)
+        context.previousAction = 'stock'
+        context.previousAssistantReply = String(reply.jawaban).slice(0, 1200)
+        return { ...reply, action: 'stock' }
+      }
+      const cartText = normalizePurchaseQuantities(pesan)
+      const pendingBatch = context.previousAction === 'draft' ? context.pendingBatch : undefined
+      const completedBatch = pendingBatch ? resumeBatch(cartText, pendingBatch) : null
+      delete context.pendingBatch
+      const purchaseMessage = completedBatch ?? cartText
+      const grouped = groupedPurchase(purchaseMessage)
+      if (grouped) {
+        const resolution = 'parts' in grouped
+          ? await interpret(purchaseMessage, context, requestId, signal, grouped.parts).catch(error => {
+            if (!(error instanceof RoutingUnavailableError)) throw error
+            return null
+          }) : null
+        const entries = 'entries' in grouped ? grouped.entries
+          : 'parts' in grouped && resolution?.action === 'cart_add' && resolution.cart_items?.length === grouped.parts.length
+            ? resolution.cart_items.map((item, index) => ({ item, original: grouped.parts[index] }))
+            : null
+        const missing = !entries && 'parts' in grouped ? await missingBatchQuantity(grouped.parts) : null
+        if (missing) context.pendingBatch = missing
+        const clarification = missing
+          ? 'Mau beli ' + missing.material + ' berapa ' + (missing.unit === 'g' ? 'gram' : missing.unit)
+            + '? Bahan lain di daftar tadi sudah saya catat.'
+          : 'jawaban' in grouped ? grouped.jawaban
+            : 'Belum ada bahan ditambahkan. Sebutkan nama, jumlah, dan satuan untuk setiap bahan.'
+        const result = entries ? await addCartBatch(userId, conversation, entries)
+          : { jawaban: clarification, action: 'cart_add', outcome: 'needs_clarification' }
+        context.previousAction = result.outcome === 'cart_updated' ? 'cart_add' : 'draft'
+        context.previousAssistantReply = result.jawaban.slice(0, 1200)
+        context.messages = [...context.messages, pesan.slice(0, 500)].slice(-6)
+        if (result.outcome === 'cart_updated') delete context.pendingPurchase
+        return { ...result, routingProvider: resolution?.routing_provider }
+      }
+      const guided = await guidedPurchase(cartText, context)
+      if (guided) {
+        const result = 'jawaban' in guided ? { ...guided, action: 'draft', outcome: 'needs_clarification' }
+          : await answerCartAction(userId, conversation, { action: 'cart_add', message: '', cart_item: guided.item }, guided.original)
+        if (result.outcome === 'cart_updated') delete context.pendingPurchase
+        context.previousAction = result.outcome === 'cart_updated' ? 'cart_add' : 'draft'
+        context.previousAssistantReply = result.jawaban.slice(0, 1200)
+        context.messages = [...context.messages, pesan.slice(0, 500)].slice(-6)
+        return result
+      }
+      const explicitAdd = /^(?:(?:tolong|mau|saya mau|aku mau)\s+)?(?:beli|tambah|tambahkan|tambahin)\b/iu.test(pesan)
+      const invalidAmount = [...cartText.matchAll(/(?<![\d.,])(-?\d+(?:[.,]\d+)?)\s*(?:kg|kilo|gram|ons|g|ml|liter|l|pcs|butir|ikat)\b/giu)]
+        .some(match => Number(match[1].replace(',', '.')) <= 0)
+      if (explicitAdd && invalidAmount) return { action: 'cart_add', outcome: 'needs_clarification',
+        jawaban: 'Jumlah bahan harus lebih dari nol. Berapa jumlah yang mau dibeli?' }
+      if (explicitAdd && /\bdaging\s+(?:-?\d|setengah\b)/iu.test(cartText)) {
+        return { action: 'cart_add', outcome: 'needs_clarification',
+          jawaban: 'Daging jenis apa yang mau dibeli, misalnya kambing, sapi, atau ayam?' }
+      }
+      const cancellation = /^(.+?)\s+(?:gajadi|ga\s*jadi|gak\s*jadi|nggak\s*jadi|tidak\s+jadi|batal)(?:\s+(?:ya|aja|saja))?[.!]?$/iu.exec(pesan)
+      const forecastQuestion = pesan.trim().replace(/\s+/gu, ' ').replace(/[.!?]+$/u, '')
+      const predictionRequest = /^(?:(?:kalau|kalo)\s+)?(?:(?:dari|menurut|lihat|liat|tampilkan)\s+)?(?:hasil\s+)?(?:prediksi(?:nya|\s+(?:stok|restock|7\s+hari))?|model(?:nya)?)(?:\s+(?:gimana|bagaimana|dong|ya))?$/iu.test(forecastQuestion)
+      const explicitForecast = /^(?:saya mau |aku mau |mau )?(?:restock(?: barang)?|rekomendasi restock|saran restock|(?:lihat |tampilkan )?(?:demo prediksi|simulasi restock))(?: sekarang| dong| ya)?[.!?]?$/iu.test(pesan)
+      const asksForDemo = predictionRequest || /\b(?:demo|simulasi)\b/iu.test(pesan)
+      const restockFollowUp = ['draft', 'forecast', 'forecast_demo'].includes(context.previousAction ?? '')
+        && /^(?:saran|rekomendasi)(?:nya)?(?: apa(?:h)?)?[.!?]?$/iu.test(pesan)
+      const supplierFollowUp = /^(?:yang terbaik|(?:rekomendasi )?(?:toko|supplier)(?:nya| nya)?(?: di ?mana)?)(?: ya| dong)?[.!?]?$/iu.test(pesan)
+        && ['supplier', 'cart_show', 'cart_add', 'cart_update', 'cart_remove', 'forecast'].includes(context.previousAction ?? '')
+      const cartSupplierRequest = /^(?:rekomendasi|cari)\s+(?:toko|supplier)\s+untuk\s+(?:isi\s+)?keranjang[.!?]?$/iu.test(pesan)
+      const decision = predictionRequest || explicitForecast || restockFollowUp ? { action: 'forecast', message: '' } : supplierFollowUp || cartSupplierRequest ? { action: 'supplier', message: '' } : cancellation && (await cartSupplierTargets(userId, conversation)).length
+        ? { action: 'cart_remove', message: '', cart_item: { material: cancellation[1] } }
+        : await interpret(cartText, context, requestId, signal)
+      if (decision.action === 'cart_import_recipe') return importDraft(false)
+      if (decision.action === 'cart_submit_request') {
+        return context.recipeDraft?.length && !context.recipeDraftImported
+          ? importDraft(true) : submitCart(userId,conversation)
+      }
+      if (decision.action === 'cart_apply_supplier_offer') {
+        return { ...await acceptSupplier(), routingProvider: decision.routing_provider }
+      }
+      if (explicitAdd && decision.action === 'cart_update' && decision.cart_item) decision.action = 'cart_add'
+      if (explicitAdd && decision.action === 'cart_add' && decision.cart_item && !decision.cart_item.supplier) {
+        const supplier = /\s+dari\s+(.+?)(?:\s+(?:ya|dong|aja))?[.!?]*$/iu.exec(pesan)?.[1].trim()
+        if (supplier) decision.cart_item.supplier = supplier
+      }
+      const terseSupplierFollowUp = /^(?:yang\s+)?(?:terbaik|rekomendasi(?:nya)?)[.!?]?$/iu.test(pesan)
+        && ['supplier', 'cart_show', 'cart_add', 'cart_update', 'cart_remove', 'forecast_applied'].includes(context.previousAction ?? '')
+      const supplierRequest = decision.action === 'supplier' || terseSupplierFollowUp
+      const refersToEarlier = /\b(?:kedua|keduanya|dua|semua|ketiga|ketiganya|itu|tadi|tersebut|sesuai rekomendasi)\b/iu.test(pesan)
+      const preparingPurchase = decision.action === 'draft' || decision.action === 'cart_add'
+      const hasQuantity = /\b\d+(?:[.,]\d+)?\s*(?:kg|kilo|gram|ons|g|ml|liter|l|pcs|butir|ikat)\b/iu.test(cartText)
+      const useForecast = (supplierRequest && !decision.message.trim()) || (preparingPurchase && refersToEarlier)
+      const contextMessages = useForecast && context.forecastMaterials?.length
+        ? [context.forecastMaterials.join(' dan ')]
+        : refersToEarlier ? [...context.messages, context.previousAssistantReply ?? ''] : []
+      const materials = supplierRequest || preparingPurchase
+        ? await materialsInMessage(pesan, contextMessages)
+        : []
+      const recent = [...context.messages, pesan.slice(0, 500)].slice(-6)
+      const remember = <T extends { jawaban?: unknown }>(answer: T, action = decision.action): T => {
+        context.messages = recent
+        context.previousAction = action
+        context.previousAssistantReply = typeof answer.jawaban === 'string' ? answer.jawaban.slice(0, 1200) : undefined
+        return answer
+      }
+      if (supplierRequest) {
+        delete context.supplierOffer
+        const cart = await cartSupplierTargets(userId, conversation)
+        const key = (value: string) => value.normalize('NFKC').toLowerCase().trim()
+        const named = cart.filter(item => key(pesan).includes(key(item.materialName)))
+        const explicitOutsideCart = !named.length && !!decision.message.trim()
+          && key(pesan).includes(key(decision.message))
+        if (cart.length && !explicitOutsideCart) {
+          const targets = (named.length ? named : cart).slice(0, 30)
+          const recommendations = await Promise.all(targets.map(async item => {
+            const chosen = item.supplierName ? null : await recommendCartSupplier(item.materialName, item.materialId, requestId, signal)
+            const label = item.supplierName ? item.supplierName + ' (pilihan di keranjang)'
+              : chosen?.label ?? 'supplier yang sesuai belum ditemukan'
+            return { text: '• ' + item.materialName + ' — ' + label,
+              choices: chosen ? [{ itemId: item.id, supplierId: chosen.supplierId }] : [] }
+          }))
+          const choices = recommendations.flatMap(recommendation => recommendation.choices)
+          context.supplierOffer = choices.length ? { version: cart[0].version, choices, expiresAt: Date.now() + 15 * 60_000 } : undefined
+          return remember({ action: 'supplier', dataLabel: 'caller_context_and_public_directory_snapshot',
+            jawaban: (terseSupplierFollowUp ? 'Pilihan per bahan berdasarkan kecocokan produk dan rating yang tercatat.'
+              : 'Rekomendasi toko untuk keranjang') + '\n\n' + recommendations.map(item => item.text).join('\n')
+              + (choices.length ? '\n\nBalas “Pakai rekomendasi aja” untuk memilih toko yang disarankan, atau sebutkan pilihanmu per bahan.' : '') }, 'supplier')
+        }
+      }
+      if (supplierRequest && (materials.length > 1 || (!decision.message.trim() && materials.length === 1))) {
+        const answers = await Promise.all(materials.map(async name => {
+          const answer = await answerAction({ action: 'supplier', message: name }, pesan, requestId, signal)
+          return { text: name + '\n' + answer.jawaban, label: answer.dataLabel }
+        }))
+        return remember({ action: 'supplier', jawaban: answers.map(answer => answer.text).join('\n\n'),
+          dataLabel: answers.some(answer => answer.label === 'caller_context_and_public_directory_snapshot')
+            ? 'caller_context_and_public_directory_snapshot' : 'caller_context' })
+      }
+      if (preparingPurchase && !hasQuantity) {
+        context.lastDraft = undefined
+        const names = new Intl.ListFormat('id').format(materials)
+        return remember({ action: decision.action, outcome: 'needs_clarification', routingSource: decision.routing_source,
+          jawaban: names ? 'Siap, ' + names + '. Berapa jumlah dan satuan yang mau dibeli?'
+            : 'Mau tambah bahan apa? Sebutkan nama, jumlah, dan satuannya.' })
+      }
+      if (decision.action === 'cart_telegram') return prepareCartTelegram(userId, conversation, requestId, signal)
+      if (decision.action.startsWith('cart_') && !(decision.action === 'cart_add' && materials.length > 1)) {
+        if (cancellation) {
+          const fromSupplier = /^(.+?)\s+dari\s+(.+)$/iu.exec(cancellation[1])
+          if (fromSupplier) decision.cart_item = { material: fromSupplier[1], supplier: fromSupplier[2] }
+        }
+        return remember(await answerCartAction(userId, conversation, decision, cartText))
+      }
+      if (decision.action === 'telegram') {
+        return previewShoppingTelegram(pesan, context, requestId, signal, userId, conversation)
+      }
+      const answerDecision = decision.action === 'cart_add' ? { ...decision, action: 'draft' } : decision
+      const data = await answerAction(answerDecision, cartText, requestId, signal)
+      if (answerDecision.action === 'forecast') {
+        context.forecastMaterials = []
+        // Demo requests are explicit, and demo quantities stay out of the shopping context.
+        if ((asksForDemo || (restockFollowUp && context.previousAction === 'forecast_demo')) && forecastDemoEnabled()) {
+          const demo = await getStockForecast('', 1, true, requestId)
+          const candidates = demo.items.flatMap(item =>
+            item.projection && item.projection.suggestedPurchase > 0 ? [{ name: item.name, ...item.projection }] : [],
+          ).sort((a, b) => (a.daysUntilEmpty ?? Infinity) - (b.daysUntilEmpty ?? Infinity)
+            || b.suggestedPurchase - a.suggestedPurchase).slice(0, 3)
+          const number = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 })
+          const details = candidates.map(item => {
+            const timing = item.daysUntilEmpty === null ? '' : item.daysUntilEmpty === 0
+              ? ' · stok awal kosong' : ' · habis hari ke-' + item.daysUntilEmpty
+            return '• ' + item.name + ': saran beli ' + number.format(item.suggestedPurchase) + ' ' + item.unit + timing
+          })
+          if (!details.length) details.push(demo.forecastStatus === 'available'
+            ? 'Belum ada saran beli untuk skenario ini.' : 'Prediksi demo sedang tidak tersedia.')
+          const answer = 'Demo 7 hari · prioritas restock simulasi\n' + details.join('\n')
+            + '\n\nLihat semua bahan di Prakiraan. Untuk belanja, sebutkan jumlah pilihanmu.'
+          return { ...remember({ jawaban: answer, dataLabel: 'synthetic_demo' }, 'forecast_demo'), action: 'forecast' }
+        }
+      }
+      if (answerDecision.action === 'draft') {
+        context.lastDraft = data.outcome === 'draft_ready' && typeof data.jawaban === 'string'
+          && data.jawaban.length <= 400 ? data.jawaban : undefined
+      }
+      const answered = remember(data, answerDecision.action)
+      if (answerDecision.action === 'forecast') {
+        context.forecastMaterials = await materialsInMessage(String(data.jawaban ?? ''), [])
+      }
+      return { ...answered, action: answerDecision.action, routingSource: decision.routing_source, routingProvider: decision.routing_provider }
     })
     res.json({ ...result, conversationId: conversation, requestId })
     console.info(JSON.stringify({ event: 'ae_chat', requestId, userId,
@@ -191,11 +480,169 @@ chatRouter.post('/', requireAuth, allowRoles('KOKI', 'MANAJEMEN'), async (req, r
       elapsedMs: Date.now() - started, status: 503,
       reason: error instanceof Error ? error.name : 'Error' }))
     res.status(503).json({
-      jawaban: 'Layanan asisten sedang tidak tersedia. Coba lagi atau gunakan menu Pesanan.',
+      jawaban: error instanceof RoutingUnavailableError
+        ? 'Asisten belum bisa memproses pesan ini. Coba kirim ulang pesan atau sebutkan bahan dan kebutuhanmu lebih spesifik.'
+        : 'Layanan asisten sedang tidak tersedia. Coba lagi atau gunakan menu Pesanan.',
       outcome: 'unavailable', requestId, conversationId: conversation,
     })
   }
 })
+
+function normalizePurchaseQuantities(message: string): string {
+  const numbers: Record<string, string> = {
+    nol: '0', setengah: '0,5', '1/2': '0,5', satu: '1', dua: '2', tiga: '3', empat: '4',
+    lima: '5', enam: '6', tujuh: '7', delapan: '8', sembilan: '9', sepuluh: '10',
+  }
+  return message.replace(
+    /\b(nol|setengah|1\/2|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh)(?=\s*(?:kg|kilo|gram|ons|g|ml|liter|l|pcs|butir|ikat)\b)/giu,
+    word => numbers[word.toLowerCase()],
+  )
+}
+
+async function telegramCommand(
+  message: string, context: Context, requestId: string, signal: AbortSignal, userId: number, conversation: string,
+  role: AuthUser['role'],
+) {
+  if (/^(?:tolong\s+)?kirim(?:kan)?\s+(?:isi\s+)?keranjang(?:\s+(?:ini|tadi))?\s+ke\s+(?:telegram|tele)[.!]?$/iu.test(message)) {
+    return prepareCartTelegram(userId, conversation, requestId, signal)
+  }
+  const confirm = /^konfirmasi\s+telegram(?:\s+(\S+))?$/iu.exec(message)
+  if (confirm) {
+    if (process.env.SULTAF_TELEGRAM_PREVIEW_ONLY === '1') {
+      return { action: 'telegram', outcome: 'preview_only',
+        jawaban: 'Pratinjau Telegram tersedia. Pengiriman dinonaktifkan di Docker lokal.' }
+    }
+    if (role !== 'MANAJEMEN') {
+      return { action: 'telegram', outcome: 'needs_approval', jawaban: 'Pengiriman Telegram perlu konfirmasi Manajemen.' }
+    }
+    const code = confirm[1]?.toUpperCase()
+    const fromContext = code && context.telegram?.code === code ? context.telegram : undefined
+    const ticketId = fromContext?.id ?? (code ? await claimCartTelegram(userId, conversation, code) : undefined)
+    if (!ticketId) {
+      return { action: 'telegram', outcome: 'needs_confirmation',
+        jawaban: 'Gunakan kode pratinjau Telegram di percakapan ini. Jika isi keranjang berubah atau kode kedaluwarsa, buat pratinjau baru.' }
+    }
+    if (fromContext?.requestId) {
+      const claimed = await prisma.chatPurchaseRequest.updateMany({
+        where:{id:fromContext.requestId,status:'APPROVED',reviewedBy:userId}, data:{status:'SENDING'},
+      })
+      if (!claimed.count) return {action:'telegram',outcome:'needs_confirmation',
+        jawaban:'Pengajuan ini sudah diproses. Cek status pengajuan sebelum mengirim ulang.'}
+    }
+    if (fromContext) delete context.telegram
+    let outcome = 'delivery_unknown'
+    let jawaban = 'Status pengiriman belum bisa dipastikan. Cek grup Telegram sebelum mencoba lagi.'
+    try {
+      const result = await callAe('actions/execute', { action_id: ticketId, confirmed: true }, requestId, signal)
+      if (result.status === 'sent') {
+        outcome = 'sent'
+        jawaban = 'Pesan terkirim ke Telegram.'
+      } else if (result.status === 'mocked') {
+        outcome = 'mocked'
+        jawaban = 'Telegram belum dikonfigurasi. Pesan belum dikirim.'
+      } else if (result.status === 'failed') {
+        outcome = 'failed'
+        jawaban = 'Pengiriman belum berhasil sepenuhnya. Cek grup Telegram sebelum mencoba lagi.'
+      }
+    } catch {
+      // An upstream timeout may occur after delivery. Do not retry a confirmed send.
+    }
+    if (fromContext?.requestId) await prisma.chatPurchaseRequest.updateMany({
+      where:{id:fromContext.requestId,status:'SENDING'},
+      data:{status:outcome === 'sent' ? 'SENT' : outcome === 'failed' || outcome === 'mocked' ? 'DELIVERY_FAILED' : 'DELIVERY_UNKNOWN'},
+    })
+    return { action: 'telegram', outcome, jawaban }
+  }
+  const explicit = /^kirim(?:\s+pesan)?\s+(?:ke\s+)?(?:telegram|tele)\s*:\s*([\s\S]*)$/iu.exec(message)
+  if (explicit) return previewTelegram(explicit[1].trim(), context, requestId, signal)
+  if (/\b(?:kirim(?:kan)?|buat(?:kan)?)\b.*\b(?:telegram|tele)\b/iu.test(message)
+    && /\b(?:stok|persediaan)\b/iu.test(message)) {
+    return previewShoppingTelegram(message, context, requestId, signal, userId, conversation)
+  }
+  if (/^(?:(?:tolong|oke|iya|ya)[, ]+)?(?:kirim(?:kan)?|buat(?:kan)?)(?:\s+(?:pesan|draft(?:\s+(?:ini|tadi))?|ringkasan(?:\s+(?:ini|tadi))?))?\s+(?:ke\s+)?(?:telegram|tele)[.!]?$/iu.test(message)
+    || (context.previousAction === 'telegram' && /^(?:ya\s+)?(?:pesanan|belanja)(?:\s+(?:gw|gue|saya|tadi|ini))?[.!]?$/iu.test(message))) {
+    return previewShoppingTelegram(message, context, requestId, signal, userId, conversation)
+  }
+}
+
+async function previewShoppingTelegram(message: string, context: Context, requestId: string,
+  signal: AbortSignal, userId: number, conversation: string) {
+  context.previousAction = 'telegram'
+  if (/\b(?:stok|persediaan)\b/iu.test(message)) {
+    const names = await materialsInMessage(message, [])
+    const summary = await answerAction({ action: names.length ? 'stock' : 'catalog', message: names.join(' dan ') },
+      message, requestId, signal)
+    if (typeof summary.jawaban === 'string' && summary.jawaban.length <= 400) {
+      return previewTelegram(summary.jawaban, context, requestId, signal)
+    }
+    return { action: 'telegram', outcome: 'needs_clarification',
+      jawaban: 'Ringkasan stok terlalu panjang. Sebutkan bahan yang mau dimasukkan ke pesan Telegram.' }
+  }
+  if (!/\b(?:draft|draf)\b/iu.test(message) && (await cartSupplierTargets(userId, conversation)).length) {
+    return prepareCartTelegram(userId, conversation, requestId, signal)
+  }
+  return previewTelegram(draftForTelegram(message, context) || context.lastDraft, context, requestId, signal)
+}
+
+function draftForTelegram(message: string, context: Context): string | undefined {
+  return /\b(?:draft|draf|ringkasan)\b/iu.test(message) ? context.lastDraft : undefined
+}
+
+async function previewTelegram(text: string | undefined, context: Context, requestId: string, signal: AbortSignal) {
+  if (!text || text.length > 400) {
+    return { action: 'telegram', outcome: 'needs_clarification',
+      jawaban: 'Tulis pesan yang ingin dikirim, maksimal 400 karakter. Contoh\nKirim Telegram: Tolong cek stok ayam hari ini.' }
+  }
+  if (process.env.SULTAF_TELEGRAM_PREVIEW_ONLY === '1') {
+    return { action: 'telegram', outcome: 'preview_only',
+      jawaban: 'Pratinjau untuk Telegram\n\n' + text + '\n\nPengiriman dinonaktifkan di Docker lokal.' }
+  }
+  const proposal = await callAe('actions/telegram/preview', { text: telegramPreviewText(text) }, requestId, signal)
+  if (typeof proposal.id !== 'string' || !/^act_[a-f0-9]{32}$/.test(proposal.id)
+    || proposal.kind !== 'telegram_summary' || proposal.requires_confirmation !== true
+    || !Number.isSafeInteger(proposal.expires_in_seconds) || proposal.expires_in_seconds < 30) {
+    throw new Error('Pratinjau Telegram tidak valid')
+  }
+  const code = randomUUID().slice(0, 8).toUpperCase()
+  context.telegram = { id: proposal.id, code,
+    expiresAt: Date.now() + Math.min(proposal.expires_in_seconds, 900) * 1000 }
+  return { action: 'telegram', outcome: 'needs_confirmation',
+    jawaban: 'Pratinjau untuk grup Telegram\n\n' + text
+      + '\n\nUntuk mengirim, balas “Konfirmasi Telegram ' + code + '” di percakapan ini.' }
+}
+
+function incomingEntryReply(message: string, role: AuthUser['role']): string | undefined {
+  const text = message.normalize('NFKC').toLowerCase()
+  const inventory = /\b(?:barang masuk|penerimaan barang|stok masuk|pembelian)\b/u
+  const completedPurchase = /\b(?:habis|baru(?: saja)?|sudah|udah|telah)\s+(?:membeli|beli|menerima|terima)\b/u
+  const entry = /\b(?:catat(?:kan)?|input(?:kan)?|simpan(?:kan)?|masuk(?:kan|in)|tambah(?:kan)?)\b/u
+  const target = /\b(?:database|stok|penerimaan)\b/u
+  if (/\b(?:jangan|tidak perlu|gak usah|ga usah|nggak usah)\s+(?:catat|input|simpan|masuk|tambah)/u.test(text)) {
+    return
+  }
+  if (!entry.test(text) || !(inventory.test(text) || (completedPurchase.test(text) && target.test(text)))) {
+    return
+  }
+  const nextStep = role === 'KOKI'
+    ? 'Minta Manajemen atau Logistik memasukkan bahan, jumlah, dan toko di menu Barang Masuk.'
+    : 'Buka menu Barang Masuk, lalu periksa bahan, jumlah, dan toko sebelum menyimpan.'
+  return 'Pembelian belum tercatat dan stok belum berubah. ' + nextStep
+}
+
+async function materialsInMessage(message: string, earlier: string[]): Promise<string[]> {
+  const catalog = await prisma.bahanBaku.findMany({
+    where: activeMaterial, select: { nama: true }, orderBy: { nama: 'asc' },
+  })
+  const words = (value: string) => ' ' + value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' '
+  for (const candidate of [message, ...earlier.slice().reverse()]) {
+    const text = words(candidate)
+    const names = catalog.filter(item => text.includes(words(item.nama)))
+      .map(item => item.nama)
+      .sort((a, b) => text.indexOf(words(a)) - text.indexOf(words(b)))
+    if (names.length) return names.slice(0, 8)
+  }
+  return []
+}
 
 async function answerAction(
   decision: { action: string; message: string; source_type?: string },
@@ -205,6 +652,7 @@ async function answerAction(
   const reply = (jawaban: string) => ({ jawaban, dataLabel: 'caller_context' })
   if (['catalog', 'available', 'empty', 'low', 'stock', 'supplier', 'forecast', 'draft'].includes(action)) {
     const materials = await prisma.bahanBaku.findMany({
+      where: activeMaterial,
       orderBy: { nama: 'asc' }, include: { BahanToko: { include: { Toko: true } } },
     })
     const key = (value: string) => value.normalize('NFKC').toLowerCase().trim()
@@ -213,7 +661,8 @@ async function answerAction(
     if (action === 'draft') {
       if (!materials.length) return reply('Master bahan masih kosong. Tambahkan bahan sebelum membuat draft.')
       const generated = await callAe('procurement/generate', {
-        message: message || original,
+        message: original,
+        confirmed_quantities_only: true,
         catalog: materials.map(item => ({
           id_bahan: materialUuid(item.id), nama_bahan: item.nama, satuan: item.satuan,
           aliases: [item.nama],
@@ -229,9 +678,9 @@ async function answerAction(
       const details = items.map(item =>
         '• ' + names.get(item.id_bahan) + ': ' + item.quantity + ' ' + item.unit,
       )
-      const answer = [String(generated.assistant_message || 'Periksa rincian draft belanja.'),
-        ...details, ...(items.length ? ['Harga dan toko perlu dikonfirmasi sebelum membuat pesanan.'] : []),
-      ].join('\n')
+      const answer = generated.outcome === 'draft_ready' && details.length
+        ? ['Draft belanja', details.join('\n'), 'Konfirmasi harga dan toko sebelum membuat pesanan.'].join('\n\n')
+        : String(generated.assistant_message || 'Periksa rincian draft belanja.')
       return { ...reply(answer),
         outcome: generated.outcome,
         draft: { ...generated, draft_items: items.map(item => ({ ...item, bahanId: ids.get(item.id_bahan) })) },
@@ -248,8 +697,7 @@ async function answerAction(
     }
     let rows = materials
     if (action === 'stock') {
-      if (!message) return reply('Stok bahan apa yang ingin dicek?')
-      rows = matches
+      if (message) rows = matches
     }
     if (action === 'available') rows = rows.filter(item => Number(item.stokTotal) > 0)
     if (action === 'empty') rows = rows.filter(item => Number(item.stokTotal) === 0)
@@ -257,15 +705,9 @@ async function answerAction(
       item => Number(item.stokTotal) <= Number(item.stokMinimum),
     )
     if (action === 'forecast') {
-      const projection = await callAe('stock/forecast', {
-        material_names: materials.map(item => item.nama), limit: 8, horizon_hari: 7,
-      }, requestId, signal)
-      return { ...reply(formatStock(rows, action)), forecast: projection,
-        jawaban: formatStock(rows, action) + '\n\nPrediksi 7 hari memakai histori simulasi.'
-          + (Array.isArray(projection.items) ? projection.items.map((item: any) =>
-            '\n• ' + item.nama_bahan + ': saran beli simulasi ' + item.rekomendasi_beli + ' ' + item.satuan
-          ).join('') : ''),
-      }
+      const summary = formatStock(rows, action)
+      return reply(summary + '\n\nRiwayat pemakaian terverifikasi belum cukup untuk memprediksi stok.'
+        + (forecastDemoEnabled() ? ' Ketik “demo prediksi” untuk melihat simulasi, atau sebutkan bahan yang mau dibeli.' : ''))
     }
     return reply(formatStock(rows, action))
   }
@@ -284,7 +726,6 @@ async function answerAction(
   const answers: Record<string, string> = {
     greeting: 'Halo! Saya bisa cek stok aktual, cari supplier, atau bantu buat draft belanja.',
     menu_sales: 'Data penjualan menu belum tersedia untuk menentukan menu terlaris.',
-    telegram: 'Tinjau draft di menu Pesanan dan konfirmasikan pengiriman melalui alur yang tersedia.',
     clarify: 'Bisa jelaskan bahan, menu, atau kebutuhan belanja yang ingin dibantu?',
     out_of_scope: 'Saya membantu pengadaan bahan, stok, resep, dan supplier restoran.',
   }
@@ -295,14 +736,16 @@ async function answerAction(
 function formatStock(
   rows: { nama: string; stokTotal: unknown; stokMinimum: unknown; satuan: string }[], action: string,
 ): string {
+  const heading = process.env.SULTAF_LOCAL_DEMO_DATA === '1' ? 'Stok database latihan lokal' : 'Stok aktual'
   if (!rows.length) {
-    if (action === 'low' || action === 'forecast') return 'Stok aktual masih di atas minimum. Belum ada restock mendesak.'
+    if (action === 'low' || action === 'forecast') return heading + ' masih di atas minimum. Belum ada restock mendesak.'
     if (action === 'empty') return 'Tidak ada bahan dengan stok nol.'
     if (action === 'stock') return 'Bahan tersebut belum ditemukan di Master Bahan.'
     return 'Belum ada bahan yang memenuhi kriteria.'
   }
-  return 'Stok aktual dari database:\n' + rows.map(item =>
-    '• ' + item.nama + ': ' + item.stokTotal + ' ' + item.satuan
-      + ' (minimum ' + item.stokMinimum + ' ' + item.satuan + ')',
+  const number = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 })
+  return heading + '\n\n' + rows.map(item =>
+    '• ' + item.nama + ' — ' + number.format(Number(item.stokTotal)) + ' ' + item.satuan
+      + ' (min. ' + number.format(Number(item.stokMinimum)) + ' ' + item.satuan + ')',
   ).join('\n')
 }
