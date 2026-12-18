@@ -24,6 +24,9 @@ function normalizeToko(body: { nama: string; alamat: string | null; linkToko: st
 
 export const tokoRouter = Router()
 
+// Stable frontend contract. AI evidence belongs to /api/ai/kandidat-supplier.
+const tokoSelect = { id: true, nama: true, alamat: true, linkToko: true } as const
+
 tokoRouter.use(requireAuth)
 
 // GET /api/toko
@@ -31,6 +34,7 @@ tokoRouter.get('/', async (_req, res) => {
   const rows = await prisma.toko.findMany({
     where: { publicId: null },
     orderBy: { id: 'asc' },
+    select: tokoSelect,
   })
   res.json(rows)
 })
@@ -38,7 +42,7 @@ tokoRouter.get('/', async (_req, res) => {
 // POST /api/toko
 tokoRouter.post('/', allowRoles('MANAJEMEN'), async (req, res) => {
   const data = normalizeToko(validateBody(req, tokoSchema))
-  const created = await prisma.toko.create({ data })
+  const created = await prisma.toko.create({ data, select: tokoSelect })
   res.status(201).json(created)
 })
 
@@ -55,6 +59,7 @@ tokoRouter.put('/:id', allowRoles('MANAJEMEN'), async (req, res) => {
   const updated = await prisma.toko.update({
     where: { id },
     data,
+    select: tokoSelect,
   })
 
   res.json(updated)

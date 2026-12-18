@@ -8,7 +8,8 @@
     "start": "node src/index.ts",
     "postinstall": "prisma generate",
     "typecheck": "tsc --noEmit",
-    "test:adapter": "node test-adapter.mjs"
+    "test:adapter": "node test-adapter.mjs",
+    "test:supplier-contract": "node test-supplier-contract.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
