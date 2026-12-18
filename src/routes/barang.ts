@@ -53,6 +53,7 @@ async function listBarangWithToko(id?: number) {
       .map(link => ({
         id: link.Toko.id,
         nama: link.Toko.nama,
+        harga: link.harga !== null ? Number(link.harga) : null,
       }))
       .sort((a, b) => a.nama.localeCompare(b.nama)),
   }))
@@ -98,7 +99,7 @@ barangRouter.get('/:id/toko/:tokoId/harga', async (req, res) => {
   const idBarang = parsePositiveInt(req.params.id, 'ID barang')
   const idToko = parsePositiveInt(req.params.tokoId, 'ID toko')
 
-  const [bahan, toko, latestRestock] = await Promise.all([
+  const [bahan, toko, bahanToko] = await Promise.all([
     prisma.bahanBaku.findFirst({
       where: { id: idBarang, aktif: true },
       select: { id: true, nama: true, satuan: true },
@@ -107,17 +108,9 @@ barangRouter.get('/:id/toko/:tokoId/harga', async (req, res) => {
       where: { id: idToko, publicId: null },
       select: { id: true, nama: true },
     }),
-    prisma.restockItem.findFirst({
-      where: {
-        bahanId: idBarang,
-        harga: { not: null },
-        Restock: { tokoId: idToko },
-      },
-      orderBy: { id: 'desc' },
-      select: {
-        harga: true,
-        Restock: { select: { tanggal: true } },
-      },
+    prisma.bahanToko.findUnique({
+      where: { bahanId_tokoId: { bahanId: idBarang, tokoId: idToko } },
+      select: { harga: true },
     }),
   ])
 
@@ -130,8 +123,7 @@ barangRouter.get('/:id/toko/:tokoId/harga', async (req, res) => {
     satuan: bahan.satuan,
     id_toko: toko.id,
     nama_toko: toko.nama,
-    harga: latestRestock?.harga !== null && latestRestock?.harga !== undefined ? Number(latestRestock.harga) : null,
-    tanggal: latestRestock ? latestRestock.Restock.tanggal.toISOString().slice(0, 10) : null,
+    harga: bahanToko?.harga !== null && bahanToko?.harga !== undefined ? Number(bahanToko.harga) : null,
   })
 })
 
