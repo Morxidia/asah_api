@@ -76,10 +76,30 @@ export const barangRouter = Router()
 
 barangRouter.use(requireAuth)
 
-// GET /api/barang
+// GET /api/barang (ringkas, tanpa daftar toko; gunakan GET /api/barang/:id untuk detail)
 barangRouter.get('/', async (_req, res) => {
-  const rows = await listBarangWithToko()
-  res.json(rows)
+  const rows = await prisma.bahanBaku.findMany({
+    where: { aktif: true },
+    orderBy: { id: 'asc' },
+    select: {
+      id: true,
+      nama: true,
+      jenis: true,
+      stokTotal: true,
+      stokMinimum: true,
+      satuan: true,
+    },
+  })
+  res.json(
+    rows.map(b => ({
+      id: b.id,
+      nama: b.nama,
+      jenis: b.jenis,
+      stock: Number(b.stokTotal),
+      min_stok: Number(b.stokMinimum),
+      satuan: b.satuan,
+    }))
+  )
 })
 
 // GET /api/barang/:id

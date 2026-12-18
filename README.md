@@ -103,7 +103,7 @@ Returns `{ "user": { "id", "nama", "username", "role" } }`.
 
 | Method | Path | Roles | Body / Notes |
 |--------|------|-------|--------------|
-| `GET` | `/api/barang` | All | List active items (`aktif = true`) with linked suppliers and latest `harga` |
+| `GET` | `/api/barang` | All | List active items (`aktif = true`) without supplier list (`id, nama, jenis, stock, min_stok, satuan`) |
 | `GET` | `/api/barang/:id` | All | Get detail of one active item with linked suppliers and latest `harga` |
 | `GET` | `/api/barang/:id/toko/:tokoId/harga` | All | Get latest stored `harga` from `BahanToko` for an active item at a specific supplier (`null` if unset) |
 | `POST` | `/api/barang` | `MANAJEMEN` | `{ nama, jenis, stock (>=0), min_stok (>0), satuan, toko_ids: number[] }` |
