@@ -31,7 +31,7 @@ export type Context = {
   telegram?: { requestId?: number; id: string; code: string; expiresAt: number }
 }
 const actions = new Set([
-  'catalog', 'available', 'empty', 'low', 'stock', 'menu_impact', 'menu_list',
+  'catalog', 'available', 'safe', 'empty', 'low', 'stock', 'menu_impact', 'menu_list',
   'supplier', 'orders', 'incoming', 'usage', 'draft', 'knowledge', 'forecast',
   'menu_sales', 'greeting', 'telegram', 'clarify', 'out_of_scope', 'unavailable',
   'cart_add', 'cart_remove', 'cart_update', 'cart_show', 'cart_telegram', 'cart_apply_supplier_offer', 'cart_import_recipe', 'cart_submit_request',

@@ -115,8 +115,8 @@ Returns `{ "user": { "id", "nama", "username", "role" } }`.
 | Method | Path | Roles | Body / Notes |
 |--------|------|-------|--------------|
 | `GET` | `/api/toko` | All | List operational suppliers (`publicId IS NULL`; returns `id, nama, alamat, linkToko`) |
-| `POST` | `/api/toko` | `MANAJEMEN` | `{ nama, alamat?, linkToko? }` |
-| `PUT` | `/api/toko/:id` | `MANAJEMEN` | `{ nama, alamat?, linkToko? }` |
+| `POST` | `/api/toko` | `MANAJEMEN` | `{ nama, jenis, telp?, status?: boolean }` |
+| `PUT` | `/api/toko/:id` | `MANAJEMEN` | `{ nama, jenis, telp?, status?: boolean }` |
 | `POST` | `/api/toko/:id/barang` | `MANAJEMEN` | `{ id_barang: number }` — link item to supplier |
 | `DELETE` | `/api/toko/:id/barang/:barangId` | `MANAJEMEN` | Unlink item from supplier |
 
@@ -169,3 +169,14 @@ Errors return JSON `{ "error": "..." }` with standard HTTP status codes (`400`, 
 ## Integrasi AE dan supplier publik
 
 Chat sudah memiliki adapter AE, konteks per pengguna, rekomendasi supplier bersumber dan migrasi metadata ulasan. Baca [panduan integrasi](docs/AE_INTEGRATION.md) sebelum rilis ulang. Panduan mencakup environment, kontrak chat, migrasi, impor data dan tes.
+
+## Supplier publik untuk AI
+
+
+## Toko FE dan profil AI
+
+GET /api/toko mengirim array `{ id, nama, jenis, telp, status, created_at }`. POST wajib nama/jenis, telp default kosong, status default true. PUT menerima sebagian field (minimal satu); status harus boolean. Nama duplikat memberi 409, input invalid 400, akses tanpa login 401, mutasi non-Manajemen 403. FE terbaru dalam branch integrasi menyesuaikan form, daftar, status dan pemilih supplier aktif.
+
+GET /api/ai/toko?limit=25&offset=0 mengirim `{items,limit,offset}`; limit 1-100. GET /api/ai/toko/:tokoId dan GET /api/ai/toko/publik/:publicId mengirim satu profil beserta rating, NLP/LLM dan ulasan (404 jika tidak ada). Header X-API-Key harus cocok dengan AI_SUPPLIER_API_KEY; tanpa/salah key atau JWT saja memberi 401, key server belum dikonfigurasi 503. Credential ini tidak disimpan di FE. Endpoint /api/ai/kandidat-supplier lama digantikan endpoint baru.
+
+Lihat DATABASE.md, docs/STORE_AI_SYNC_LOCAL.md dan postman_collection.json. `npm run test:supplier-contract` dan `npm run test:adapter` menggunakan mock. `test-store-ai-local.mjs` hanya boleh dijalankan pada Docker database sultaf_replica; tes membuat toko sementara lalu membersihkannya. Tidak mengirim Telegram.

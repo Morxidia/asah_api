@@ -182,40 +182,51 @@ model StockMovement {
 }
 
 model Toko {
-  id           Int           @id @default(autoincrement())
-  nama         String
-  alamat       String?
-  linkToko     String?
-  publicId     String?       @unique
-  profilPublik Json?
-  ratingPublik Decimal?      @db.Decimal(3, 2)
-  jumlahPenilaian Int?
-  urlRating    String?
-  tanggalAkses DateTime?
-  statusVerifikasi String   @default("OPERATIONAL")
-  nlpRingkasan Json?
-  llmRingkasan Json?
-  UlasanPublik SupplierReview[]
-  BahanToko    BahanToko[]
-  RestockItem  RestockItem[]
+  id Int @id @default(autoincrement())
+  nama String @unique
+  jenis String @default("SUPPLIER")
+  telp String @default("")
+  status Boolean @default(true)
+  created_at DateTime @default(now())
+  ai TokoAI?
+  BahanToko BahanToko[]
+  RestockItem RestockItem[]
   PesananItems PesananItem[]
 }
 
-model SupplierReview {
-  id String @id
-  tokoId Int
-  sourceUrl String
-  sourceReviewRef String
-  textKind String
-  text String
-  sourceDate DateTime?
-  accessedAt DateTime
-  annotatedAspect String
-  annotatedSentiment String
-  nlpPrediction Json
-  Toko Toko @relation(fields: [tokoId], references: [id])
+model TokoAI {
+  id Int @id @default(autoincrement())
+  tokoId Int @unique
+  toko Toko @relation(fields: [tokoId], references: [id])
+  publicId String? @unique
+  alamat String?
+  linkToko String?
+  profilPublik Json?
+  ratingPublik Decimal? @db.Decimal(3, 2)
+  jumlahPenilaian Int?
+  urlRating String?
+  tanggalAkses DateTime?
+  statusVerifikasi String @default("belum_terverifikasi")
+  nlpRingkasan Json?
+  llmRingkasan Json?
+  ulasan UlasanToko[]
+}
 
-  @@index([tokoId])
+model UlasanToko {
+  id String @id
+  tokoAiId Int
+  tokoAI TokoAI @relation(fields: [tokoAiId], references: [id])
+  sourceReviewRef String?
+  sourceUrl String
+  textKind String
+  teks String
+  ratingUlasan Decimal? @db.Decimal(3, 2)
+  tanggalUlasan DateTime?
+  tanggalAkses DateTime
+  annotatedAspect String?
+  annotatedSentiment String?
+  hasilNlp Json?
+  @@index([tokoAiId])
 }
 
 model User {

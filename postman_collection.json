@@ -6,21 +6,48 @@
   "auth": {
     "type": "apikey",
     "apikey": [
-      { "key": "key", "value": "X-API-Key", "type": "string" },
-      { "key": "value", "value": "{{apiKey}}", "type": "string" },
-      { "key": "in", "value": "header", "type": "string" }
+      {
+        "key": "key",
+        "value": "X-API-Key",
+        "type": "string"
+      },
+      {
+        "key": "value",
+        "value": "{{apiKey}}",
+        "type": "string"
+      },
+      {
+        "key": "in",
+        "value": "header",
+        "type": "string"
+      }
     ]
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:3010" },
-    { "key": "apiKey", "value": "replace_with_your_api_key" },
-    { "key": "token", "value": "" }
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3010"
+    },
+    {
+      "key": "apiKey",
+      "value": "replace_with_your_api_key"
+    },
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "aiSupplierKey",
+      "value": ""
+    }
   ],
   "item": [
     {
       "name": "Health",
       "request": {
-        "auth": { "type": "noauth" },
+        "auth": {
+          "type": "noauth"
+        },
         "method": "GET",
         "url": "{{baseUrl}}/api/health"
       }
@@ -43,9 +70,16 @@
             }
           ],
           "request": {
-            "auth": { "type": "noauth" },
+            "auth": {
+              "type": "noauth"
+            },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"AdminPassword123\"\n}"
@@ -67,44 +101,118 @@
       "item": [
         {
           "name": "List Toko",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/toko" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/toko",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
         },
         {
           "name": "Create Toko",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nama\": \"Toko Sembako\",\n  \"alamat\": \"Jl. Pasar No. 1\",\n  \"linkToko\": \"\"\n}"
+              "raw": "{\n  \"nama\": \"Supplier uji\",\n  \"jenis\": \"SUPPLIER\",\n  \"telp\": \"\",\n  \"status\": true\n}"
             },
-            "url": "{{baseUrl}}/api/toko"
+            "url": "{{baseUrl}}/api/toko",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
           "name": "Update Toko",
           "request": {
             "method": "PUT",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nama\": \"Toko Sembako Updated\",\n  \"alamat\": \"Jl. Pasar No. 2\",\n  \"linkToko\": \"\"\n}"
+              "raw": "{\n  \"nama\": \"Supplier uji\",\n  \"jenis\": \"SUPPLIER\",\n  \"telp\": \"\",\n  \"status\": true\n}"
             },
-            "url": "{{baseUrl}}/api/toko/1"
+            "url": "{{baseUrl}}/api/toko/1",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
           "name": "Link Barang to Toko",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"id_barang\": 1\n}" },
-            "url": "{{baseUrl}}/api/toko/1/barang"
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_barang\": 1\n}"
+            },
+            "url": "{{baseUrl}}/api/toko/1/barang",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
           }
         },
         {
           "name": "Unlink Barang from Toko",
-          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/toko/1/barang/1" }
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/toko/1/barang/1",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
         }
       ]
     },
@@ -113,7 +221,10 @@
       "item": [
         {
           "name": "List Barang",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/barang" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/barang"
+          }
         },
         {
           "name": "Get Barang Detail",
@@ -133,7 +244,10 @@
               }
             }
           ],
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/barang/1" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/barang/1"
+          }
         },
         {
           "name": "Get Barang Price by Toko",
@@ -149,13 +263,21 @@
               }
             }
           ],
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/barang/1/toko/1/harga" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/barang/1/toko/1/harga"
+          }
         },
         {
           "name": "Create Barang",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"nama\": \"Beras Pandan\",\n  \"jenis\": \"Dry Goods\",\n  \"stock\": 10,\n  \"min_stok\": 5,\n  \"satuan\": \"kg\",\n  \"toko_ids\": [1]\n}"
@@ -167,8 +289,16 @@
           "name": "Replace Barang Toko",
           "request": {
             "method": "PUT",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"toko_ids\": [1]\n}" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"toko_ids\": [1]\n}"
+            },
             "url": "{{baseUrl}}/api/barang/1/toko"
           }
         },
@@ -186,7 +316,10 @@
               }
             }
           ],
-          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/barang/1" }
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/barang/1"
+          }
         }
       ]
     },
@@ -195,7 +328,10 @@
       "item": [
         {
           "name": "List Pesanan",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/pesanan" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/pesanan"
+          }
         },
         {
           "name": "Get Pesanan Detail",
@@ -215,13 +351,21 @@
               }
             }
           ],
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/pesanan/1" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/pesanan/1"
+          }
         },
         {
           "name": "Create Pesanan",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"id_toko\": 1,\n  \"catatan\": \"Belanja harian\",\n  \"items\": [\n    { \"id_barang\": 1, \"jumlah\": 5 }\n  ]\n}"
@@ -231,11 +375,17 @@
         },
         {
           "name": "Auto Low Stock Pesanan",
-          "request": { "method": "POST", "url": "{{baseUrl}}/api/pesanan/auto-low-stock" }
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/pesanan/auto-low-stock"
+          }
         },
         {
           "name": "Toggle Pesanan Item Check (LOGISTIK)",
-          "request": { "method": "PATCH", "url": "{{baseUrl}}/api/pesanan/1/items/1/check" }
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/api/pesanan/1/items/1/check"
+          }
         },
         {
           "name": "Approve Pesanan (MANAJEMEN: draft -> ordered)",
@@ -253,8 +403,16 @@
           ],
           "request": {
             "method": "PATCH",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"status\": \"ordered\"\n}" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"ordered\"\n}"
+            },
             "url": "{{baseUrl}}/api/pesanan/1/status"
           }
         },
@@ -274,8 +432,16 @@
           ],
           "request": {
             "method": "PATCH",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"status\": \"completed\"\n}" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"completed\"\n}"
+            },
             "url": "{{baseUrl}}/api/pesanan/1/status"
           }
         },
@@ -293,7 +459,10 @@
               }
             }
           ],
-          "request": { "method": "DELETE", "url": "{{baseUrl}}/api/pesanan/1" }
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/api/pesanan/1"
+          }
         }
       ]
     },
@@ -302,13 +471,21 @@
       "item": [
         {
           "name": "List Barang Masuk",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/barang-masuk" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/barang-masuk"
+          }
         },
         {
           "name": "Create Barang Masuk",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"id_toko\": 1,\n  \"catatan\": \"Restock pagi\",\n  \"items\": [\n    { \"id_barang\": 1, \"jumlah\": 10, \"harga_dibayar\": 120000 }\n  ]\n}"
@@ -323,20 +500,34 @@
       "item": [
         {
           "name": "List Checklist",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/checklist" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/checklist"
+          }
         },
         {
           "name": "Create Checklist (LOGISTIK)",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"teks\": \"Cek kulkas\"\n}" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"teks\": \"Cek kulkas\"\n}"
+            },
             "url": "{{baseUrl}}/api/checklist"
           }
         },
         {
           "name": "Toggle Checklist (LOGISTIK)",
-          "request": { "method": "PATCH", "url": "{{baseUrl}}/api/checklist/1/toggle" }
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/api/checklist/1/toggle"
+          }
         }
       ]
     },
@@ -345,13 +536,21 @@
       "item": [
         {
           "name": "List Barang Digunakan",
-          "request": { "method": "GET", "url": "{{baseUrl}}/api/barang-digunakan" }
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/barang-digunakan"
+          }
         },
         {
           "name": "Create Barang Digunakan",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"catatan\": \"Pemakaian shift pagi\",\n  \"items\": [\n    { \"id_barang\": 1, \"jumlah\": 2 }\n  ]\n}"
@@ -368,9 +567,103 @@
           "name": "Chat Query",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"pesan\": \"Stok apa yang menipis?\"\n}" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pesan\": \"Stok apa yang menipis?\"\n}"
+            },
             "url": "{{baseUrl}}/api/chat"
+          }
+        }
+      ]
+    },
+    {
+      "name": "AI Toko - server only",
+      "item": [
+        {
+          "name": "Profiles",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/ai/toko?limit=100",
+            "auth": {
+              "type": "apikey",
+              "apikey": [
+                {
+                  "key": "key",
+                  "value": "X-API-Key",
+                  "type": "string"
+                },
+                {
+                  "key": "value",
+                  "value": "{{aiSupplierKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "in",
+                  "value": "header",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "By tokoId",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/ai/toko/1",
+            "auth": {
+              "type": "apikey",
+              "apikey": [
+                {
+                  "key": "key",
+                  "value": "X-API-Key",
+                  "type": "string"
+                },
+                {
+                  "key": "value",
+                  "value": "{{aiSupplierKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "in",
+                  "value": "header",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Public JOG-03",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/ai/toko/publik/JOG-03",
+            "auth": {
+              "type": "apikey",
+              "apikey": [
+                {
+                  "key": "key",
+                  "value": "X-API-Key",
+                  "type": "string"
+                },
+                {
+                  "key": "value",
+                  "value": "{{aiSupplierKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "in",
+                  "value": "header",
+                  "type": "string"
+                }
+              ]
+            }
           }
         }
       ]

@@ -20,7 +20,7 @@ try {
       const reviews = payload.reviews.filter(review => review.id_toko === row.id_toko)
       const positive = reviews.filter(review => review.nlpPrediction.sentiment === 'positive').length
       const data = {
-        nama: row.nama_toko, alamat: row.alamat || null, linkToko: row.url_profil,
+        alamat: row.alamat || null, linkToko: row.url_profil,
         profilPublik: row,
         ratingPublik: row.rating_5 ? Number(row.rating_5) : null,
         jumlahPenilaian: row.jumlah_entri_sumber ? Number(row.jumlah_entri_sumber) : null,
@@ -35,26 +35,28 @@ try {
         },
         llmRingkasan: row.llmRingkasan || { mode: 'unavailable' },
       }
-      const store = await tx.toko.upsert({
-        where: { publicId: row.id_toko }, create: { publicId: row.id_toko, ...data }, update: data,
+      const existing = await tx.tokoAI.findUnique({ where: { publicId: row.id_toko }, include: { toko: true } })
+      const toko = existing?.toko ?? await tx.toko.upsert({ where: { nama: row.nama_toko }, create: { nama: row.nama_toko, jenis: 'KANDIDAT_PUBLIK', status: false }, update: {} })
+      const store = await tx.tokoAI.upsert({
+        where: { publicId: row.id_toko }, create: { tokoId: toko.id, publicId: row.id_toko, ...data }, update: data,
       })
       for (const review of reviews) {
         const values = {
-          tokoId: store.id, sourceUrl: review.url_sumber, sourceReviewRef: review.ref_ulasan,
-          textKind: review.jenis_teks, text: review.teks_anotasi,
-          sourceDate: review.tanggal_ulasan ? new Date(review.tanggal_ulasan) : null,
-          accessedAt: new Date(review.tanggal_akses), annotatedAspect: review.aspek_utama,
-          annotatedSentiment: review.sentimen_utama, nlpPrediction: review.nlpPrediction,
+          tokoAiId: store.id, sourceUrl: review.url_sumber, sourceReviewRef: review.ref_ulasan,
+          textKind: review.jenis_teks, teks: review.teks_anotasi,
+          tanggalUlasan: review.tanggal_ulasan ? new Date(review.tanggal_ulasan) : null,
+          tanggalAkses: new Date(review.tanggal_akses), annotatedAspect: review.aspek_utama,
+          annotatedSentiment: review.sentimen_utama, hasilNlp: review.nlpPrediction,
         }
-        await tx.supplierReview.upsert({ where: { id: review.id_anotasi },
+        await tx.ulasanToko.upsert({ where: { id: review.id_anotasi },
           create: { id: review.id_anotasi, ...values }, update: values })
       }
     }
   }, { timeout: 60000 })
   console.log(JSON.stringify({
-    publicSuppliers: await prisma.toko.count({ where: { publicId: { not: null } } }),
-    sourcedRatings: await prisma.toko.count({ where: { publicId: { not: null }, ratingPublik: { not: null } } }),
-    annotations: await prisma.supplierReview.count(),
+    publicSuppliers: await prisma.tokoAI.count({ where: { publicId: { not: null } } }),
+    sourcedRatings: await prisma.tokoAI.count({ where: { ratingPublik: { not: null } } }),
+    annotations: await prisma.ulasanToko.count(),
   }))
 } finally {
   await prisma.$disconnect()

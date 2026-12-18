@@ -15,6 +15,9 @@ erDiagram
 
     BahanBaku ||--o{ BahanToko : supplied_by
     Toko ||--o{ BahanToko : supplies
+    Toko ||--o| TokoAI : ai_profile
+    TokoAI ||--o{ UlasanToko : reviews
+    KandidatSupplierPublik ||--o{ KandidatSupplierReview : has_evidence
 
     PesananBelanja ||--o{ PesananItem : contains
     PesananBelanja ||--o{ Restock : fulfilled_by
@@ -46,7 +49,7 @@ erDiagram
 
 ### 2. Master Inventory & Suppliers (`BahanBaku`, `Toko`, `BahanToko`)
 - **`BahanBaku`:** `id`, `nama`, `jenis`, `kategori` (`PENTING` | `ON_DEMAND`), `ketahanan` (`AWET` | `SEGAR`), `satuan`, `stokMinimum` (`Decimal(12,3)`), `stokTotal` (`Decimal(12,3)`), `maksHariSisa`, `rawanOpname`, `aktif` (`Boolean`, default `true`).
-- **`Toko`:** `id`, `nama`, `alamat`, `linkToko`.
+- **`Toko`:** `id`, `nama` (unique), `jenis`, `telp`, `status` (boolean), `created_at`. Alamat/link dan atribut AI berada di `TokoAI`.
 - **`BahanToko`:** Many-to-many join between `BahanBaku` and `Toko` (`id`, `bahanId`, `tokoId`, `harga` `Decimal(14,2)?`) with `@@unique([bahanId, tokoId])`. Stores the latest restock unit price per `(bahanId, tokoId)`.
 - **Behaviour:**
   - Creating an item (`POST /api/barang`) runs in a transaction: creates `BahanBaku` with initial `stokTotal` and links `toko_ids` in `BahanToko`.
@@ -121,3 +124,18 @@ These models exist in [prisma/schema.prisma](prisma/schema.prisma) for future/ex
 - **`Opname`** — Physical stock audit records (`jumlahFisik`, `jumlahSistem`, `selisih`).
 - **`NotifikasiLog`** — Deduplicated notification log (`kunci` unique).
 - **`Pengaturan`** — Key-value settings store (`kunci` PK, `nilai`).
+
+## Pemisahan toko FE dan data AI (integrasi lokal)
+
+`Toko` hanya memiliki enam kolom: `id`, `nama`, `jenis`, `telp`, `status`, `created_at`.
+`status` boolean berarti aktif/nonaktif. `jenis` wajib untuk create; data lama diberi SUPPLIER dan kandidat publik KANDIDAT_PUBLIK. Telepon lama dipindahkan dari linkToko hanya jika berupa nomor; URL tetap disimpan sebagai bukti AI.
+
+`TokoAI` mempunyai `id`, `tokoId` (FK unik ke Toko), `publicId` (nullable unik), `alamat`, `linkToko`, `profilPublik`, `ratingPublik`, `jumlahPenilaian`, `urlRating`, `tanggalAkses`, `statusVerifikasi`, `nlpRingkasan`, `llmRingkasan`. Setiap toko memiliki nol atau satu profil. Ringkasan sentimen/aspek berasal dari teks ulasan; rating agregat hanya sinyal pendamping. Nilai rating yang tidak diketahui tetap NULL.
+
+`UlasanToko` mempunyai `id` (String; ID anotasi lama dipertahankan), `tokoAiId` (FK), `sourceReviewRef`, `sourceUrl`, `textKind`, `teks`, `ratingUlasan`, `tanggalUlasan`, `tanggalAkses`, `annotatedAspect`, `annotatedSentiment`, `hasilNlp`. `textKind` membedakan ulasan asli dan parafrasa manual; jangan mengklaim parafrasa sebagai kutipan ulasan pelanggan.
+
+Migrasi `20261219010000_toko_ai_relation` menjaga ID Toko dan seluruh FK transaksi. Kandidat publik tetap mempunyai baris Toko yang berstatus false, sehingga riwayat tidak putus dan tidak bisa dipakai transaksi baru sebelum diaktifkan Manajemen. Field AI dan dua tabel kandidat sementara serta SupplierReview lama dihapus setelah data disalin. Backup database wajib sebelum migrasi; rollback skema memerlukan restore backup dan image sebelumnya. Duplicate nama toko membuat migrasi berhenti untuk review manual.
+
+GET /api/toko membaca keenam field, termasuk toko nonaktif agar Manajemen bisa mengelolanya. Transaksi dan pemilih bahan memakai status=true. GET /api/ai/toko, /api/ai/toko/:tokoId dan /api/ai/toko/publik/:publicId membaca profil beserta rating/NLP/ulasan, hanya dengan static key AI_SUPPLIER_API_KEY; JWT FE ditolak. Respons FE tidak mengikutsertakan nested profil AI.
+
+`schema.sql` kini snapshot PostgreSQL dari Prisma. Prisma/migrations adalah sumber perubahan database. Snapshot tidak dijalankan pada database yang sudah berisi data.
