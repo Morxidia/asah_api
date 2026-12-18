@@ -103,9 +103,9 @@ Returns `{ "user": { "id", "nama", "username", "role" } }`.
 
 | Method | Path | Roles | Body / Notes |
 |--------|------|-------|--------------|
-| `GET` | `/api/barang` | All | List active items (`aktif = true`) with linked suppliers |
-| `GET` | `/api/barang/:id` | All | Get detail of one active item with linked suppliers |
-| `GET` | `/api/barang/:id/toko/:tokoId/harga` | All | Get latest restock price (`harga`, `tanggal`) for an active item at a specific supplier (`null` if never restocked) |
+| `GET` | `/api/barang` | All | List active items (`aktif = true`) with linked suppliers and latest `harga` |
+| `GET` | `/api/barang/:id` | All | Get detail of one active item with linked suppliers and latest `harga` |
+| `GET` | `/api/barang/:id/toko/:tokoId/harga` | All | Get latest stored `harga` from `BahanToko` for an active item at a specific supplier (`null` if unset) |
 | `POST` | `/api/barang` | `MANAJEMEN` | `{ nama, jenis, stock (>=0), min_stok (>0), satuan, toko_ids: number[] }` |
 | `PUT` | `/api/barang/:id/toko` | `MANAJEMEN` | `{ toko_ids: number[] }` — replaces supplier list for active item |
 | `DELETE` | `/api/barang/:id` | `MANAJEMEN` | Soft-deletes item (`aktif = false`); keeps historical records intact |
@@ -114,7 +114,7 @@ Returns `{ "user": { "id", "nama", "username", "role" } }`.
 
 | Method | Path | Roles | Body / Notes |
 |--------|------|-------|--------------|
-| `GET` | `/api/toko` | All | List all suppliers |
+| `GET` | `/api/toko` | All | List operational suppliers (`publicId IS NULL`; returns `id, nama, alamat, linkToko`) |
 | `POST` | `/api/toko` | `MANAJEMEN` | `{ nama, alamat?, linkToko? }` |
 | `PUT` | `/api/toko/:id` | `MANAJEMEN` | `{ nama, alamat?, linkToko? }` |
 | `POST` | `/api/toko/:id/barang` | `MANAJEMEN` | `{ id_barang: number }` — link item to supplier |
@@ -129,15 +129,15 @@ Returns `{ "user": { "id", "nama", "username", "role" } }`.
 | `POST` | `/api/pesanan` | `KOKI`, `MANAJEMEN` | `{ id_toko?, tanggal? ("YYYY-MM-DD"), catatan?, items: [...] }`. Always starts as `draft` |
 | `POST` | `/api/pesanan/auto-low-stock` | `KOKI`, `MANAJEMEN` | Auto-creates `draft` order for items where `stokTotal <= stokMinimum` |
 | `PATCH` | `/api/pesanan/:id/items/:barangId/check` | `LOGISTIK` | Toggles `is_checked` on an order item |
-| `PATCH` | `/api/pesanan/:id/status` | Role-based | `{ status: "draft" \| "ordered" \| "completed" \| "cancelled" }`: `MANAJEMEN` (`draft` → `ordered`/`cancelled`, `ordered` → `cancelled`), `KOKI` (`draft` → `cancelled` only), `LOGISTIK` (`ordered` → `completed` only) |
+| `PATCH` | `/api/pesanan/:id/status` | Role-based | `{ status: "ordered" \| "completed" }`: `MANAJEMEN` (`draft` → `ordered`), `LOGISTIK` (`ordered` → `completed`) |
 | `DELETE` | `/api/pesanan/:id` | `KOKI`, `MANAJEMEN` | `KOKI` can delete `draft` only; `MANAJEMEN` can delete `draft` or `ordered` |
 
 ### Barang Masuk (`/api/barang-masuk`)
 
 | Method | Path | Roles | Body / Notes |
 |--------|------|-------|--------------|
-| `GET` | `/api/barang-masuk` | `LOGISTIK`, `MANAJEMEN` | List restock receipts |
-| `POST` | `/api/barang-masuk` | `LOGISTIK`, `MANAJEMEN` | `{ id_pesanan?, id_toko?, tanggal? ("YYYY-MM-DD"), catatan?, items: [{ id_barang, id_toko?, jumlah (>0), harga_dibayar? }] }`. Increments `stokTotal`, records `IN` movement, and marks `id_pesanan` as `SELESAI` if provided |
+| `GET` | `/api/barang-masuk` | `LOGISTIK`, `MANAJEMEN` | List restock receipts (`id`, `id_pesanan`, `tanggal`, `total_biaya`, `items`) |
+| `POST` | `/api/barang-masuk` | `LOGISTIK`, `MANAJEMEN` | `{ id_pesanan?, id_toko?, tanggal? ("YYYY-MM-DD"), catatan?, items: [{ id_barang, id_toko?, jumlah (>0), harga_dibayar? }] }`. Creates 1 `Restock` + many `RestockItem`s, updates `BahanToko.harga`, increments `stokTotal`, logs `IN`, and marks `id_pesanan` `completed` |
 
 ### Checklist (`/api/checklist`)
 

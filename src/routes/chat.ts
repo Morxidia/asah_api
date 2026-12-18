@@ -56,7 +56,7 @@ async function replyFromDatabase(pesan: string): Promise<string> {
 
   if (q.includes('pesanan') || q.includes('order')) {
     const orders = await prisma.pesananBelanja.findMany({
-      where: { status: 'MENUNGGU' },
+      where: { status: 'ordered' },
       orderBy: { id: 'desc' },
       include: {
         PesananItem: {
@@ -93,8 +93,10 @@ async function replyFromDatabase(pesan: string): Promise<string> {
       orderBy: { id: 'desc' },
       take: 3,
       include: {
-        Toko: {
-          select: { nama: true },
+        RestockItem: {
+          include: {
+            Toko: { select: { nama: true } },
+          },
         },
       },
     })
@@ -104,7 +106,11 @@ async function replyFromDatabase(pesan: string): Promise<string> {
     }
 
     const list = masuk
-      .map(m => `#${m.id} dari ${m.Toko.nama} (${m.tanggal.toISOString().slice(0, 10)})`)
+      .map(m => {
+        const stores = [...new Set(m.RestockItem.map(i => i.Toko?.nama).filter(Boolean))]
+        const storeText = stores.length ? ` dari ${stores.join(', ')}` : ''
+        return `#${m.id}${storeText} (${m.tanggal.toISOString().slice(0, 10)})`
+      })
       .join(', ')
 
     return `Catatan barang masuk terbaru: ${list}.`
@@ -160,7 +166,7 @@ async function replyFromDatabase(pesan: string): Promise<string> {
       },
     }),
     prisma.pesananBelanja.count({
-      where: { status: 'MENUNGGU' },
+      where: { status: 'ordered' },
     }),
   ])
 

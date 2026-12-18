@@ -6,7 +6,7 @@
 CREATE TYPE "Role"              AS ENUM ('KOKI', 'LOGISTIK', 'MANAJEMEN');
 CREATE TYPE "Kategori"          AS ENUM ('PENTING', 'ON_DEMAND');
 CREATE TYPE "Ketahanan"         AS ENUM ('AWET', 'SEGAR');
-CREATE TYPE "PesananStatus"     AS ENUM ('DRAFT', 'MENUNGGU', 'SELESAI', 'DIBATALKAN');
+CREATE TYPE "PesananStatus"     AS ENUM ('draft', 'ordered', 'completed');
 CREATE TYPE "PengambilanStatus" AS ENUM ('OPEN', 'CLOSED');
 CREATE TYPE "SisaStatus"        AS ENUM ('AKTIF', 'HABIS', 'TERLAMBAT', 'WASTE', 'DIPERPANJANG');
 CREATE TYPE "MoveType"          AS ENUM ('IN', 'OUT', 'RETURN', 'WASTE', 'ADJUST');
@@ -86,7 +86,7 @@ CREATE TABLE "PesananBelanja" (
   tanggal  TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "userId" INTEGER NOT NULL REFERENCES "User"(id),
   teks     TEXT NOT NULL,
-  status   "PesananStatus" NOT NULL DEFAULT 'MENUNGGU'
+  status   "PesananStatus" NOT NULL DEFAULT 'draft'
 );
 
 CREATE TABLE "PesananItem" (
@@ -101,7 +101,6 @@ CREATE TABLE "PesananItem" (
 CREATE TABLE "Restock" (
   id          SERIAL PRIMARY KEY,
   tanggal     TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  "tokoId"    INTEGER NOT NULL REFERENCES "Toko"(id),
   "userId"    INTEGER NOT NULL REFERENCES "User"(id),
   "pesananId" INTEGER REFERENCES "PesananBelanja"(id)
 );

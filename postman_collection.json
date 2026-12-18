@@ -280,27 +280,6 @@
           }
         },
         {
-          "name": "Cancel Pesanan (KOKI on draft / MANAJEMEN on draft|ordered)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Status is cancelled', () => pm.expect(pm.response.json().status).to.eql('cancelled'));"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "PATCH",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"status\": \"cancelled\"\n}" },
-            "url": "{{baseUrl}}/api/pesanan/1/status"
-          }
-        },
-        {
           "name": "Delete Pesanan (KOKI on draft / MANAJEMEN on draft|ordered)",
           "event": [
             {

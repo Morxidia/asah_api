@@ -98,7 +98,7 @@ model PesananBelanja {
   tanggal     DateTime      @default(now())
   userId      Int
   teks        String
-  status      PesananStatus @default(MENUNGGU)
+  status      PesananStatus @default(draft)
   User        User          @relation(fields: [userId], references: [id])
   PesananItem PesananItem[]
   Restock     Restock[]
@@ -120,10 +120,8 @@ model PesananItem {
 model Restock {
   id             Int             @id @default(autoincrement())
   tanggal        DateTime        @default(now())
-  tokoId         Int
   userId         Int
   pesananId      Int?
-  Toko           Toko            @relation(fields: [tokoId], references: [id])
   User           User            @relation(fields: [userId], references: [id])
   PesananBelanja PesananBelanja? @relation(fields: [pesananId], references: [id])
   RestockItem    RestockItem[]
@@ -199,7 +197,6 @@ model Toko {
   llmRingkasan Json?
   UlasanPublik SupplierReview[]
   BahanToko    BahanToko[]
-  Restock      Restock[]
   RestockItem  RestockItem[]
   PesananItems PesananItem[]
 }
@@ -307,10 +304,9 @@ enum SisaStatus {
 }
 
 enum PesananStatus {
-  DRAFT
-  MENUNGGU
-  SELESAI
-  DIBATALKAN
+  draft
+  ordered
+  completed
 }
 
 model ChatPurchaseRequest {
