@@ -35,26 +35,26 @@ try {
         },
         llmRingkasan: row.llmRingkasan || { mode: 'unavailable' },
       }
-      const store = await tx.toko.upsert({
+      const store = await tx.kandidatSupplierPublik.upsert({
         where: { publicId: row.id_toko }, create: { publicId: row.id_toko, ...data }, update: data,
       })
       for (const review of reviews) {
         const values = {
-          tokoId: store.id, sourceUrl: review.url_sumber, sourceReviewRef: review.ref_ulasan,
+          kandidatId: store.id, sourceUrl: review.url_sumber, sourceReviewRef: review.ref_ulasan,
           textKind: review.jenis_teks, text: review.teks_anotasi,
           sourceDate: review.tanggal_ulasan ? new Date(review.tanggal_ulasan) : null,
           accessedAt: new Date(review.tanggal_akses), annotatedAspect: review.aspek_utama,
           annotatedSentiment: review.sentimen_utama, nlpPrediction: review.nlpPrediction,
         }
-        await tx.supplierReview.upsert({ where: { id: review.id_anotasi },
+        await tx.kandidatSupplierReview.upsert({ where: { id: review.id_anotasi },
           create: { id: review.id_anotasi, ...values }, update: values })
       }
     }
   }, { timeout: 60000 })
   console.log(JSON.stringify({
-    publicSuppliers: await prisma.toko.count({ where: { publicId: { not: null } } }),
-    sourcedRatings: await prisma.toko.count({ where: { publicId: { not: null }, ratingPublik: { not: null } } }),
-    annotations: await prisma.supplierReview.count(),
+    publicSuppliers: await prisma.kandidatSupplierPublik.count(),
+    sourcedRatings: await prisma.kandidatSupplierPublik.count({ where: { ratingPublik: { not: null } } }),
+    annotations: await prisma.kandidatSupplierReview.count(),
   }))
 } finally {
   await prisma.$disconnect()

@@ -15,6 +15,7 @@ erDiagram
 
     BahanBaku ||--o{ BahanToko : supplied_by
     Toko ||--o{ BahanToko : supplies
+    KandidatSupplierPublik ||--o{ KandidatSupplierReview : has_evidence
 
     PesananBelanja ||--o{ PesananItem : contains
     BahanBaku ||--o{ PesananItem : ordered_in
@@ -125,3 +126,13 @@ These models exist in [prisma/schema.prisma](prisma/schema.prisma) for future/ex
 - **`Opname`** — Physical stock audit records (`jumlahFisik`, `jumlahSistem`, `selisih`).
 - **`NotifikasiLog`** — Deduplicated notification log (`kunci` unique).
 - **`Pengaturan`** — Key-value settings store (`kunci` PK, `nilai`).
+
+## Kandidat supplier publik untuk AI
+
+Sumber utama skema yang berjalan adalah `prisma/schema.prisma` dan migrasi Prisma. `Toko` menyimpan supplier operasional untuk stok, barang masuk, pesanan, dan endpoint FE `/api/toko`. `KandidatSupplierPublik` menyimpan profil direktori `JOG-xx`, produk yang dibuktikan sumber, rating nullable, URL/tanggal akses, serta ringkasan NLP/LLM. `KandidatSupplierReview` menyimpan anotasi yang berelasi melalui `kandidatId`. Anotasi parafrasa tidak boleh diklaim sebagai kutipan ulasan asli.
+
+Migrasi `20261218190000_separate_public_suppliers` menambah kedua tabel dan menyalin kandidat lama secara idempoten. Importer `src/importPublicSuppliers.mjs` berikutnya menulis ke tabel AI. API `/api/ai/kandidat-supplier` membaca kandidat dengan static API key khusus. API `/api/toko` hanya mengembalikan toko operasional (`publicId IS NULL`). Endpoint FE yang menerima ID toko menolak ID kandidat lama.
+
+Baris kandidat lama di `Toko` dipertahankan sementara untuk referensi historis. Pada database latihan lokal terdapat 3 relasi `BahanToko`, 4 `PesananItem`, dan 18 `ChatCartItem` yang menunjuk baris tersebut. Pembersihan memerlukan migrasi lanjutan yang menjaga riwayat pesanan dan snapshot keranjang. Jangan hapus baris itu hanya karena endpoint FE sudah difilter.
+
+`schema.sql` dan `schema.postgres.sql` adalah rancangan legacy SQLite, bukan skema produksi. Kedua file perlu ditinjau bersama FS sebelum dihapus atau diganti.

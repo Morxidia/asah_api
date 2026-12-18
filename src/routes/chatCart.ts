@@ -133,7 +133,7 @@ async function addCartItem(
   const materials = await materialChoices(tx, input.material)
   if (materials.length > 1) return 'Pilih bahan yang dimaksud: ' + materials.map(row => row.nama).join(', ') + '.'
   const stores = input.supplier ? await tx.toko.findMany({
-    where: { nama: { equals: clean(input.supplier), mode: 'insensitive' } },
+    where: { nama: { equals: clean(input.supplier), mode: 'insensitive' }, publicId: null },
     select: { id: true, nama: true, publicId: true }, take: 2,
   }) : []
   if (input.supplier && stores.length !== 1) return 'Nama supplier belum bisa dicocokkan. Sebutkan nama toko yang tercatat, atau tambahkan bahan tanpa supplier dulu.'
@@ -237,7 +237,7 @@ export async function applySupplierOffer(userId: number, conversationId: string,
     if (cart.version !== offer.version || !offer.choices.length) return stale
     const items = await tx.chatCartItem.findMany({ where: { cartId: cart.id, supplierId: null,
       id: { in: offer.choices.map(choice => choice.itemId) } } })
-    const stores = await tx.toko.findMany({ where: { id: { in: offer.choices.map(choice => choice.supplierId) } },
+    const stores = await tx.toko.findMany({ where: { id: { in: offer.choices.map(choice => choice.supplierId) }, publicId: null },
       select: { id: true, nama: true, publicId: true } })
     if (items.length !== offer.choices.length || !offer.choices.every(choice => stores.some(store => store.id === choice.supplierId))) return stale
     for (const { itemId, supplierId } of offer.choices) {
@@ -263,7 +263,7 @@ export async function setCartSupplier(userId: number, conversationId: string, ma
         : 'Bahan itu belum ada di keranjang. Sebutkan nama bahan sesuai isi keranjang.')
     }
     const supplier = await tx.toko.findFirst({
-      where: { nama: { equals: clean(supplierName), mode: 'insensitive' } },
+      where: { nama: { equals: clean(supplierName), mode: 'insensitive' }, publicId: null },
       select: { id: true, nama: true, publicId: true },
     })
     if (!supplier) return reply('Supplier belum ditemukan. Gunakan nama toko persis seperti di rekomendasi.')
@@ -332,7 +332,7 @@ export async function importRecipeCart(userId: number, conversationId: string,
     for (const entry of entries) {
       const matches = await materialCandidates(tx, entry.name)
       const material = matches.length === 1 ? matches[0] : null
-      const supplier = entry.supplier_name ? await tx.toko.findFirst({where:{nama:{equals:entry.supplier_name,mode:'insensitive'}}}) : null
+      const supplier = entry.supplier_name ? await tx.toko.findFirst({where:{nama:{equals:entry.supplier_name,mode:'insensitive'},publicId:null}}) : null
       await tx.chatCartItem.create({data:{cartId:cart.id,materialId:material?.id,materialName:material?.nama ?? entry.name,
         quantity:entry.quantity,unit:entry.unit,supplierId:supplier?.id,supplierName:entry.supplier_name,
         supplierPublic:Boolean(supplier?.publicId)}})

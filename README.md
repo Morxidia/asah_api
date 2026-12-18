@@ -169,3 +169,9 @@ Errors return JSON `{ "error": "..." }` with standard HTTP status codes (`400`, 
 ## Integrasi AE dan supplier publik
 
 Chat sudah memiliki adapter AE, konteks per pengguna, rekomendasi supplier bersumber dan migrasi metadata ulasan. Baca [panduan integrasi](docs/AE_INTEGRATION.md) sebelum rilis ulang. Panduan mencakup environment, kontrak chat, migrasi, impor data dan tes.
+
+## Supplier publik untuk AI
+
+`GET /api/toko` tetap untuk FE dan mengembalikan supplier operasional. Kandidat publik diakses melalui `GET /api/ai/kandidat-supplier` (paginasi `limit` 1–100, `offset` >= 0) dan `GET /api/ai/kandidat-supplier/:publicId`. Kedua endpoint AI hanya menerima header `X-API-Key` yang cocok dengan environment `AI_SUPPLIER_API_KEY`. JWT pengguna tidak memberi akses. Key ini harus berbeda dari token/credential frontend dan disimpan di server.
+
+Migrasi Prisma menyalin profil dan anotasi lama ke tabel AI; importer berikutnya menulis langsung ke tabel tersebut. Baris lama di `Toko` tetap ada selama masih direferensikan riwayat, tetapi tidak muncul di endpoint operasional. Detail fungsi tabel dan relasi ada di `DATABASE.md`.

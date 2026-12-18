@@ -1,4 +1,6 @@
--- Production PostgreSQL Schema (equivalent to server/schema.sql)
+-- LEGACY SQLITE EXAMPLE. NOT THE CURRENT PRODUCTION SCHEMA.
+-- Production schema: prisma/schema.prisma and prisma/migrations.
+-- Historical schema sketch. See Prisma schema and migrations for PostgreSQL.
 
 -- 1. Master Toko (Supplier / Store)
 CREATE TABLE IF NOT EXISTS toko (

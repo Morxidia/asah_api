@@ -29,6 +29,7 @@ tokoRouter.use(requireAuth)
 // GET /api/toko
 tokoRouter.get('/', async (_req, res) => {
   const rows = await prisma.toko.findMany({
+    where: { publicId: null },
     orderBy: { id: 'asc' },
   })
   res.json(rows)
@@ -46,7 +47,7 @@ tokoRouter.put('/:id', allowRoles('MANAJEMEN'), async (req, res) => {
   const id = parsePositiveInt(req.params.id, 'ID toko')
   const data = normalizeToko(validateBody(req, tokoSchema))
 
-  const exists = await prisma.toko.findUnique({ where: { id } })
+  const exists = await prisma.toko.findFirst({ where: { id, publicId: null } })
   if (!exists) {
     throw new HttpError(404, 'Toko tidak ditemukan')
   }
@@ -65,7 +66,7 @@ tokoRouter.post('/:id/barang', allowRoles('MANAJEMEN'), async (req, res) => {
   const { id_barang: idBarang } = validateBody(req, linkBarangSchema)
 
   const [toko, bahan] = await Promise.all([
-    prisma.toko.findUnique({ where: { id: idToko } }),
+    prisma.toko.findFirst({ where: { id: idToko, publicId: null } }),
     prisma.bahanBaku.findFirst({ where: { id: idBarang, aktif: true } }),
   ])
 
@@ -87,6 +88,9 @@ tokoRouter.post('/:id/barang', allowRoles('MANAJEMEN'), async (req, res) => {
 tokoRouter.delete('/:id/barang/:barangId', allowRoles('MANAJEMEN'), async (req, res) => {
   const idToko = parsePositiveInt(req.params.id, 'ID toko')
   const idBarang = parsePositiveInt(req.params.barangId, 'ID barang')
+
+  const toko = await prisma.toko.findFirst({ where: { id: idToko, publicId: null }, select: { id: true } })
+  if (!toko) throw new HttpError(404, 'Toko tidak ditemukan')
 
   await prisma.bahanToko.deleteMany({
     where: {

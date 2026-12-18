@@ -138,6 +138,7 @@ async function replyFromDatabase(pesan: string): Promise<string> {
 
   if (q.includes('toko') || q.includes('supplier')) {
     const tokos = await prisma.toko.findMany({
+      where: { publicId: null },
       orderBy: { nama: 'asc' },
       select: { nama: true },
     })

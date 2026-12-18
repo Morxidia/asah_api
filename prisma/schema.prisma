@@ -214,6 +214,41 @@ model SupplierReview {
   @@index([tokoId])
 }
 
+// Directory evidence for AI. These IDs are never operational Toko IDs.
+model KandidatSupplierPublik {
+  id Int @id @default(autoincrement())
+  publicId String @unique
+  nama String
+  alamat String?
+  linkToko String?
+  profilPublik Json?
+  ratingPublik Decimal? @db.Decimal(3, 2)
+  jumlahPenilaian Int?
+  urlRating String?
+  tanggalAkses DateTime?
+  statusVerifikasi String @default("PUBLIC_CANDIDATE")
+  nlpRingkasan Json?
+  llmRingkasan Json?
+  ulasan KandidatSupplierReview[]
+}
+
+model KandidatSupplierReview {
+  id String @id
+  kandidatId Int
+  sourceUrl String
+  sourceReviewRef String
+  textKind String
+  text String
+  sourceDate DateTime?
+  accessedAt DateTime
+  annotatedAspect String
+  annotatedSentiment String
+  nlpPrediction Json
+  kandidat KandidatSupplierPublik @relation(fields: [kandidatId], references: [id])
+
+  @@index([kandidatId])
+}
+
 model User {
   id             Int       @id @default(autoincrement())
   nama           String

@@ -1,3 +1,5 @@
+-- LEGACY SQLITE EXAMPLE. NOT THE CURRENT PRODUCTION SCHEMA.
+-- Production schema: prisma/schema.prisma and prisma/migrations.
 PRAGMA foreign_keys = ON;
 
 -- 1. Master Toko (Supplier / Store)

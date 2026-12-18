@@ -19,14 +19,11 @@ export function publicCandidates(message: string, requestId: string, signal: Abo
 export async function publicCandidates(message: string, requestId: string, signal: AbortSignal, compact = false): Promise<string | SupplierChoice | null> {
   const terms = productCategory(message)
   if (!terms[0]) return compact ? null : ''
-  const stores = await prisma.toko.findMany({
-    where: { publicId: { not: null } }, orderBy: { publicId: 'asc' },
-  })
+  const stores = await prisma.kandidatSupplierPublik.findMany({ orderBy: { publicId: 'asc' } })
   const selected = stores.filter(store => {
     const profile = store.profilPublik as Record<string, unknown> | null
     const products = String(profile?.produk_bukti || '').toLowerCase()
     return terms.some(term => products.includes(term))
-      || store.nama.toLowerCase().includes(message.toLowerCase())
   }).slice(0, 10)
   if (!selected.length) return compact ? null : ''
   let ordered = selected.slice(0, 5)
@@ -52,17 +49,8 @@ export async function publicCandidates(message: string, requestId: string, signa
     // A sourced candidate list stays usable when the narrative provider is unavailable.
   }
   const number = new Intl.NumberFormat('id-ID')
-  if (compact) {
-    const rated = [...selected].filter(store => store.ratingPublik !== null).sort(
-      (a, b) => Number(b.ratingPublik) - Number(a.ratingPublik)
-        || Number(b.jumlahPenilaian ?? 0) - Number(a.jumlahPenilaian ?? 0),
-    )
-    const store = rated[0] ?? ordered[0]
-    const rating = store.ratingPublik === null ? 'rating belum tersedia'
-      : number.format(Number(store.ratingPublik)) + '/5'
-        + (store.jumlahPenilaian == null ? '' : ', ' + number.format(Number(store.jumlahPenilaian)) + ' penilaian')
-    return { supplierId: store.id, label: store.nama + ' (kandidat publik, ' + rating + ')' }
-  }
+  // Public directory rows have no operational Toko ID and cannot enter a cart.
+  if (compact) return null
   const sources: string[] = []
   const listings = ordered.map((store, index) => {
       const profile = store.profilPublik as Record<string, unknown>
@@ -92,10 +80,9 @@ export async function publicCandidates(message: string, requestId: string, signa
 }
 
 export async function recommendCartSupplier(materialName: string, materialId: number | null, requestId: string, signal: AbortSignal) {
-  const candidate = await publicCandidates(materialName, requestId, signal, true)
-  if (candidate || materialId === null) return candidate
+  if (materialId === null) return null
   const link = await prisma.bahanToko.findFirst({
-    where: { bahanId: materialId }, orderBy: [{ Toko: { nama: 'asc' } }, { tokoId: 'asc' }],
+    where: { bahanId: materialId, Toko: { publicId: null } }, orderBy: [{ Toko: { nama: 'asc' } }, { tokoId: 'asc' }],
     select: { Toko: { select: { id: true, nama: true } } },
   })
   return link ? { supplierId: link.Toko.id, label: link.Toko.nama + ' (supplier terdaftar, rating belum tersedia)' } : null
