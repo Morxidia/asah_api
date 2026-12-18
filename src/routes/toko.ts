@@ -23,7 +23,20 @@ const linkBarangSchema = Joi.object<{ id_barang: number }>({
 export const tokoRouter = Router()
 
 // Stable frontend contract. AI evidence belongs to /api/ai/toko.
-const tokoSelect = { id: true, nama: true, jenis: true, telp: true, status: true, created_at: true } as const
+const tokoSelect = {
+  id: true,
+  nama: true,
+  jenis: true,
+  telp: true,
+  status: true,
+  created_at: true,
+  ai: { select: { alamat: true } },
+} as const
+
+function formatToko<T extends { ai: { alamat: string | null } | null }>(row: T) {
+  const { ai, ...rest } = row
+  return { ...rest, alamat: ai?.alamat ?? null }
+}
 
 tokoRouter.use(requireAuth)
 
@@ -33,14 +46,14 @@ tokoRouter.get('/', async (_req, res) => {
     orderBy: { id: 'asc' },
     select: tokoSelect,
   })
-  res.json(rows)
+  res.json(rows.map(formatToko))
 })
 
 // POST /api/toko
 tokoRouter.post('/', allowRoles('MANAJEMEN'), async (req, res) => {
   const data = validateBody(req, tokoSchema)
   const created = await prisma.toko.create({ data, select: tokoSelect })
-  res.status(201).json(created)
+  res.status(201).json(formatToko(created))
 })
 
 // PUT /api/toko/:id
@@ -59,7 +72,7 @@ tokoRouter.put('/:id', allowRoles('MANAJEMEN'), async (req, res) => {
     select: tokoSelect,
   })
 
-  res.json(updated)
+  res.json(formatToko(updated))
 })
 
 // POST /api/toko/:id/barang
