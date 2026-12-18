@@ -9,7 +9,8 @@
     "postinstall": "prisma generate",
     "typecheck": "tsc --noEmit",
     "test:adapter": "node test-adapter.mjs",
-    "test:supplier-contract": "node test-supplier-contract.mjs"
+    "test:supplier-contract": "node test-supplier-contract.mjs",
+    "test:local-store-ai": "node test-store-ai-local.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

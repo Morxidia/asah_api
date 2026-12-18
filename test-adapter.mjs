@@ -1,100 +1,65 @@
+// Current Express adapter modules; the pre-Express handleChat harness is obsolete.
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { Readable } from 'node:stream'
 import ts from 'typescript'
-
-await mkdir('.local_data', { recursive: true })
-const folder = await mkdtemp(resolve('.local_data/test-'))
+const folder = await mkdtemp(join(tmpdir(), 'sultaf-adapter-'))
 await mkdir(join(folder, 'routes'))
-for (const name of ['http', 'routes/chat', 'routes/chatAe', 'routes/supplierDirectory']) {
-  const text = await readFile('src/' + name + '.ts', 'utf8')
-  const compiled = ts.transpileModule(text, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
-  }).outputText.replaceAll(".ts'", ".mjs'")
-  await writeFile(join(folder, name + '.mjs'), compiled)
+for (const name of ['routes/chatAe', 'routes/supplierDirectory']) {
+  const source = await readFile('src/' + name + '.ts', 'utf8')
+  const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText.replaceAll(".ts'", ".mjs'")
+  await writeFile(join(folder, name + '.mjs'), code)
 }
+const store = { id: 1, tokoId: 4, publicId: 'JOG-01', toko: { nama: 'Toko publik', status: false },
+  profilPublik: { produk_bukti: 'daging kambing' }, ratingPublik: '4.6', jumlahPenilaian: 10,
+  tanggalAkses: new Date('2026-12-10'), linkToko: 'https://example.org/profile', urlRating: 'https://example.org/rating',
+  llmRingkasan: { strengths: ['kualitas'], cautions: ['pengiriman'] }, nlpRingkasan: { aspectCounts: { kualitas: 2 } } }
+globalThis.testPrisma = { tokoAI: { findMany: async () => [store] },
+  bahanToko: { findFirst: async args => { assert.equal(args.where.Toko.status, true); return { Toko: { id: 1, nama: 'Supplier aktif' } } } } }
 await writeFile(join(folder, 'prisma.mjs'), 'export const prisma = globalThis.testPrisma')
-globalThis.testPrisma = {
-  toko: { findMany: async () => globalThis.publicStores || [] },
-  bahanBaku: { findMany: async () => [
-    { id: 1, nama: 'Daging Kambing', stokTotal: 5, stokMinimum: 2, satuan: 'kg',
-      BahanToko: [{ Toko: { nama: 'Supplier A' } }] },
-    { id: 2, nama: 'Kapulaga', stokTotal: 0, stokMinimum: 1, satuan: 'kg', BahanToko: [] },
-  ] },
-}
+process.env.GENAI_CONTEXT_DIR = join(folder, 'context')
 process.env.GENAI_SERVICE_URL = 'http://ae.test'
 process.env.GENAI_SERVICE_TOKEN = 'test-only'
-process.env.GENAI_CONTEXT_DIR = join(folder, 'contexts')
-const { handleChat } = await import(pathToFileURL(join(folder, 'routes/chat.mjs')))
-const { materialUuid } = await import(pathToFileURL(join(folder, 'routes/chatAe.mjs')))
-let action = 'stock'
-let parameter = 'daging kambing'
-let broken = false
-let unavailable = false
-let lastHistory
+const { withConversation, interpret, callAe, materialUuid, RoutingUnavailableError } = await import(pathToFileURL(join(folder, 'routes/chatAe.mjs')))
+const { publicCandidates, recommendCartSupplier } = await import(pathToFileURL(join(folder, 'routes/supplierDirectory.mjs')))
+const signal = new AbortController().signal
+let mode = 'valid', calls = 0
 globalThis.fetch = async (url, options) => {
-  if (unavailable) throw new Error('Offline')
+  calls++
   assert.equal(options.headers['X-Service-Token'], 'test-only')
-  assert.match(url, /request_id=[a-f0-9-]+/)
   const body = JSON.parse(options.body)
-  if (url.includes('assistant/interpret')) {
-    lastHistory = body.recent_requests
-    return Response.json({ action, message: parameter })
-  }
+  if (mode === 'offline') throw new Error('Offline')
   if (url.includes('supplier/grounded')) {
     assert.equal(body.candidates[0].public_id, 'JOG-01')
-    return Response.json({ selected_ids: ['JOG-99'], generation_mode: 'deepseek' })
+    assert.equal(body.candidates[0].nlp_aspects.kualitas, 2)
+    return Response.json({ selected_ids: ['JOG-FAKE'] })
   }
-  assert.ok(url.includes('procurement/generate'))
-  assert.equal(body.catalog[0].id_bahan, materialUuid(1))
-  return Response.json({ outcome: 'draft_ready', assistant_message: 'Draft siap ditinjau',
-    draft_items: [{ id_bahan: broken ? materialUuid(99) : materialUuid(1), quantity: 2 }] })
+  if (mode === 'array') return Response.json([])
+  if (mode === 'bad') return Response.json({ action: 'invented', message: 'bad' })
+  assert.deepEqual(body.recent_requests, ['cek stok'])
+  assert.equal(body.previous_action, 'supplier')
+  assert.equal(body.has_supplier_offer, true)
+  return Response.json({ action: 'cart_apply_supplier_offer', message: 'sesuai saran' })
 }
-async function chat(message, user = 1, conversationId = 'case') {
-  const req = Readable.from([Buffer.from(JSON.stringify({ pesan: message, conversationId }))])
-  const res = {
-    headers: {}, setHeader(k, v) { this.headers[k] = v },
-    writeHead(code) { this.status = code }, end(body) { this.data = JSON.parse(body) },
-  }
-  await handleChat('POST', ['chat'], req, res, user)
-  return res
-}
-let result = await chat('Cek stok daging kambing')
-assert.equal(result.status, 200)
-assert.match(result.data.jawaban, /Daging Kambing: 5 kg/)
-assert.equal(result.headers['X-Request-ID'], result.data.requestId)
-await chat('Yang tadi sisanya berapa?')
-assert.deepEqual(lastHistory, ['Cek stok daging kambing'])
-await chat('cek bahan', 2)
-assert.deepEqual(lastHistory, [])
-action = 'empty'; parameter = ''
-result = await chat('Apa yang habis?')
-assert.match(result.data.jawaban, /Kapulaga: 0 kg/)
-assert.doesNotMatch(result.data.jawaban, /Daging/)
-action = 'supplier'; parameter = 'daging kambing'
-assert.match((await chat('supplier kambing')).data.jawaban, /Supplier A/)
-globalThis.publicStores = [{
-  publicId: 'JOG-01', nama: 'Toko publik', profilPublik: { produk_bukti: 'daging kambing' },
-  ratingPublik: '4.6', jumlahPenilaian: 10, tanggalAkses: new Date('2026-12-10'),
-  linkToko: 'https://example.org/profile', urlRating: 'https://example.org/rating',
-  nlpRingkasan: { annotationCount: 2, aspectCounts: { kualitas: 2 } },
-  llmRingkasan: { strengths: ['kualitas'], cautions: ['pelayanan'] },
-}]
-result = await chat('supplier kambing')
-assert.match(result.data.jawaban, /4.6\/5/)
-assert.match(result.data.jawaban, /https:\/\/example.org\/rating/)
-assert.match(result.data.jawaban, /Catatan negatif teranotasi: pelayanan/)
-assert.doesNotMatch(result.data.jawaban, /JOG-99/)
-action = 'draft'; parameter = 'Beli 2 kg Daging Kambing'
-result = await chat(parameter)
-assert.equal(result.data.draft.draft_items[0].bahanId, 1)
-broken = true
-assert.equal((await chat(parameter)).status, 503)
-unavailable = true
-assert.equal((await chat('cek stok')).status, 503)
-unavailable = false; broken = false; action = 'stock'
-await assert.rejects(chat('cek', 1, '../escape'))
-await assert.rejects(chat('a'.repeat(1001)))
-console.log('PASS stock, context continuity, user isolation, zero stock, supplier, draft mapping, invalid ID, outage, validation')
+await withConversation(1, 'case', async c => { c.messages = ['cek stok']; c.previousAction = 'supplier'; c.supplierOffer = { version: 1, choices: [{ itemId: 1, supplierId: 1 }], expiresAt: Date.now()+60000 } })
+await withConversation(1, 'case', async c => {
+  const decision = await interpret('sesuai saran', c, 'test-request', signal)
+  assert.equal(decision.action, 'cart_apply_supplier_offer')
+})
+await withConversation(2, 'case', async c => assert.deepEqual(c.messages, []))
+mode = 'bad'; calls = 0
+await assert.rejects(interpret('x', { messages: [] }, 'test', signal), RoutingUnavailableError)
+assert.equal(calls, 2)
+mode = 'array'; await assert.rejects(callAe('test', {}, 'test', signal), /invalid/)
+mode = 'valid'
+const sourced = await publicCandidates('kambing', 'test', signal)
+assert.match(sourced, /4,6\/5/); assert.match(sourced, /https:\/\/example.org\/rating/)
+assert.match(sourced, /pengiriman/); assert.doesNotMatch(sourced, /JOG-FAKE/)
+assert.equal(await publicCandidates('kambing', 'test', signal, true), null)
+assert.equal((await recommendCartSupplier('kambing', 1, 'test', signal)).supplierId, 1)
+mode = 'offline'
+assert.match(await publicCandidates('kambing', 'test', signal), /Toko publik/)
+assert.equal(materialUuid(1), materialUuid(1)); assert.notEqual(materialUuid(1), materialUuid(2))
+console.log('PASS adapter: context continuity/isolation, supplier acceptance action, malformed responses, retry, grounded NLP evidence, invented-ID rejection, offline fallback, active suppliers.')

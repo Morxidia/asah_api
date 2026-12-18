@@ -106,7 +106,7 @@ const parseDate = (raw?: string) =>
 async function requireOperationalStores(ids: (number | null | undefined)[]) {
   const requested = [...new Set(ids.filter((id): id is number => id != null))]
   if (!requested.length) return
-  const count = await prisma.toko.count({ where: { id: { in: requested }, publicId: null } })
+  const count = await prisma.toko.count({ where: { id: { in: requested }, status: true } })
   if (count !== requested.length) throw new HttpError(400, 'Pilih toko operasional yang terdaftar')
 }
 
@@ -193,7 +193,7 @@ flowRouter.post('/pesanan', requireAuth, allowRoles('KOKI', 'MANAJEMEN'), async 
   const fallbackToko = body.id_toko ?? null
   const items = mergeItems(body.items)
   await requireOperationalStores([fallbackToko, ...items.map(item => item.id_toko)])
-  const firstToko = (await prisma.toko.findFirst({ where: { publicId: null }, select: { id: true } }))?.id
+  const firstToko = (await prisma.toko.findFirst({ where: { status: true }, select: { id: true } }))?.id
   if (!firstToko && !fallbackToko && items.some(i => !i.id_toko)) {
     throw new HttpError(400, 'Tambahkan minimal satu toko terlebih dahulu')
   }
@@ -222,8 +222,8 @@ flowRouter.post('/pesanan', requireAuth, allowRoles('KOKI', 'MANAJEMEN'), async 
 flowRouter.post('/pesanan/auto-low-stock', requireAuth, allowRoles('KOKI', 'MANAJEMEN'), async (_req, res) => {
   const userId = (res.locals.authUser as AuthUser).id
   const [bahans, firstToko] = await Promise.all([
-    prisma.bahanBaku.findMany({ where: { aktif: true }, include: { BahanToko: { where: { Toko: { publicId: null } } } } }),
-    prisma.toko.findFirst({ where: { publicId: null }, select: { id: true } }),
+    prisma.bahanBaku.findMany({ where: { aktif: true }, include: { BahanToko: { where: { Toko: { status: true } } } } }),
+    prisma.toko.findFirst({ where: { status: true }, select: { id: true } }),
   ])
   const low = bahans.filter(b => Number(b.stokTotal) <= Number(b.stokMinimum))
   if (low.length === 0) throw new HttpError(400, 'Tidak ada barang dengan stok menipis')
@@ -340,7 +340,7 @@ flowRouter.post('/barang-masuk', requireAuth, allowRoles('LOGISTIK', 'MANAJEMEN'
   const fallbackToko = body.id_toko ?? null
   const items = mergeItems(body.items)
   await requireOperationalStores([fallbackToko, ...items.map(item => item.id_toko)])
-  const firstToko = (await prisma.toko.findFirst({ where: { publicId: null }, select: { id: true } }))?.id
+  const firstToko = (await prisma.toko.findFirst({ where: { status: true }, select: { id: true } }))?.id
   const tanggal = parseDate(body.tanggal)
   const catatan = typeof body.catatan === 'string' ? body.catatan.trim() : 'Barang masuk'
 

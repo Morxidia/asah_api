@@ -41,7 +41,7 @@ app.get('/api/health', (_req, res) => {
 
 app.use('/api/auth', authRouter)
 app.use('/api/toko', tokoRouter)
-app.use('/api/ai/kandidat-supplier', aiSupplierRouter)
+app.use('/api/ai/toko', aiSupplierRouter)
 app.use('/api/barang', barangRouter)
 app.use('/api/v1/inventory/forecast', stockForecastRouter)
 app.use('/api', flowRouter)

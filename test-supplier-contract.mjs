@@ -8,17 +8,17 @@ import ts from 'typescript'
 
 const folder = await mkdtemp(join(tmpdir(), 'sultaf-toko-'))
 await mkdir(join(folder, 'routes'))
-const row = { id: 1, nama: 'Toko uji', alamat: null, linkToko: null,
+const row = { id: 1, nama: 'Toko uji', jenis: 'SUPPLIER', telp: '', status: true, created_at: '2026-12-18T00:00:00.000Z',
   profilPublik: { internal: true }, llmRingkasan: { internal: true } }
-const select = { id: true, nama: true, alamat: true, linkToko: true }
+const select = { id: true, nama: true, jenis: true, telp: true, status: true, created_at: true }
 const present = args => {
   assert.deepEqual(args.select, select)
   return Object.fromEntries(Object.keys(args.select).map(k => [k, row[k]]))
 }
 globalThis.supplierContractPrisma = { toko: {
-  findMany: async args => { assert.deepEqual(args.where, { publicId: null }); return [present(args)] },
+  findMany: async args => { assert.equal(args.where, undefined); return [present(args)] },
   create: async args => present(args),
-  findFirst: async args => { assert.deepEqual(args.where, { id: 1, publicId: null }); return row },
+  findFirst: async args => { assert.deepEqual(args.where, { id: 1 }); return row },
   update: async args => present(args),
 } }
 for (const name of ['routes/toko', 'http']) {
@@ -42,7 +42,7 @@ try {
   const url = `http://127.0.0.1:${server.address().port}/api/toko`
   for (const [method, path, status] of [['GET', '', 200], ['POST', '', 201], ['PUT', '/1', 200]]) {
     const response = await fetch(url + path, { method, headers: { 'Content-Type': 'application/json' },
-      ...(method === 'GET' ? {} : { body: JSON.stringify({ nama: row.nama }) }) })
+      ...(method === 'GET' ? {} : { body: JSON.stringify({ nama: row.nama, jenis: row.jenis }) }) })
     assert.equal(response.status, status)
     const payload = await response.json()
     assert.deepEqual(Object.keys(method === 'GET' ? payload[0] : payload).sort(), Object.keys(select).sort())

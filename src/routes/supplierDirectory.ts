@@ -19,7 +19,8 @@ export function publicCandidates(message: string, requestId: string, signal: Abo
 export async function publicCandidates(message: string, requestId: string, signal: AbortSignal, compact = false): Promise<string | SupplierChoice | null> {
   const terms = productCategory(message)
   if (!terms[0]) return compact ? null : ''
-  const stores = await prisma.kandidatSupplierPublik.findMany({ orderBy: { publicId: 'asc' } })
+  const profiles = await prisma.tokoAI.findMany({ where: { publicId: { not: null } }, include: { toko: true }, orderBy: { publicId: 'asc' } })
+  const stores = profiles.map(row => ({ ...row, publicId: row.publicId!, nama: row.toko.nama }))
   const selected = stores.filter(store => {
     const profile = store.profilPublik as Record<string, unknown> | null
     const products = String(profile?.produk_bukti || '').toLowerCase()
@@ -49,7 +50,7 @@ export async function publicCandidates(message: string, requestId: string, signa
     // A sourced candidate list stays usable when the narrative provider is unavailable.
   }
   const number = new Intl.NumberFormat('id-ID')
-  // Public directory rows have no operational Toko ID and cannot enter a cart.
+  // Inactive public candidates are evidence only; cart supplier selection requires status=true.
   if (compact) return null
   const sources: string[] = []
   const listings = ordered.map((store, index) => {
@@ -82,7 +83,7 @@ export async function publicCandidates(message: string, requestId: string, signa
 export async function recommendCartSupplier(materialName: string, materialId: number | null, requestId: string, signal: AbortSignal) {
   if (materialId === null) return null
   const link = await prisma.bahanToko.findFirst({
-    where: { bahanId: materialId, Toko: { publicId: null } }, orderBy: [{ Toko: { nama: 'asc' } }, { tokoId: 'asc' }],
+    where: { bahanId: materialId, Toko: { status: true } }, orderBy: [{ Toko: { nama: 'asc' } }, { tokoId: 'asc' }],
     select: { Toko: { select: { id: true, nama: true } } },
   })
   return link ? { supplierId: link.Toko.id, label: link.Toko.nama + ' (supplier terdaftar, rating belum tersedia)' } : null

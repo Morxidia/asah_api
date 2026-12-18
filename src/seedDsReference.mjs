@@ -67,9 +67,10 @@ try {
         store = found[0]
       }
       if (!store) {
-        store = await tx.toko.create({ data: { nama: row.nama_toko, alamat: row.alamat, linkToko: row.link_maps, statusVerifikasi: 'DS_DEMO' } })
+        store = await tx.toko.create({ data: { nama: row.nama_toko, jenis: row.tipe_toko || 'SUPPLIER', status: true } })
         createdStores++
       }
+      await tx.tokoAI.upsert({ where: { tokoId: store.id }, create: { tokoId: store.id, alamat: row.alamat, linkToko: row.link_maps, statusVerifikasi: 'DS_DEMO' }, update: { alamat: row.alamat, linkToko: row.link_maps } })
       reference.toko.push({ kodeDs: row.id_toko, tokoId: store.id, nama: store.nama, tipe: row.tipe_toko,
         alamat: row.alamat, kecamatan: row.kecamatan, kabKota: row.kab_kota, linkToko: row.link_maps, labelData: row.label_data })
     }

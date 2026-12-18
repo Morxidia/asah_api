@@ -1,3 +1,7 @@
+# Riwayat uji pemisahan supplier
+
+> Hasil di bawah adalah desain sementara sebelum revisi TokoAI. Kontrak dan bukti terbaru: [STORE_AI_SYNC_LOCAL.md](STORE_AI_SYNC_LOCAL.md).
+
 # Hasil uji lokal pemisahan kandidat supplier publik
 
 ## Verifikasi Docker lokal setelah perapian kontrak

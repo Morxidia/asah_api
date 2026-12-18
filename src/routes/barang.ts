@@ -34,7 +34,7 @@ async function listBarangWithToko(id?: number) {
     orderBy: { id: 'asc' },
     include: {
       BahanToko: {
-        where: { Toko: { publicId: null } },
+        where: { Toko: { status: true } },
         include: {
           Toko: true,
         },
@@ -62,7 +62,7 @@ async function listBarangWithToko(id?: number) {
 async function validateTokoExists(tokoIds: number[]) {
   const toko = await prisma.toko.findMany({
     where: {
-      id: { in: tokoIds }, publicId: null,
+      id: { in: tokoIds }, status: true,
     },
     select: { id: true },
   })
@@ -105,7 +105,7 @@ barangRouter.get('/:id/toko/:tokoId/harga', async (req, res) => {
       select: { id: true, nama: true, satuan: true },
     }),
     prisma.toko.findFirst({
-      where: { id: idToko, publicId: null },
+      where: { id: idToko, status: true },
       select: { id: true, nama: true },
     }),
     prisma.bahanToko.findUnique({

@@ -4,35 +4,32 @@ import { prisma } from '../prisma.ts'
 import { allowRoles, requireAuth } from '../auth.ts'
 import { HttpError, parsePositiveInt, validateBody } from '../http.ts'
 
-const tokoSchema = Joi.object<{ nama: string; alamat: string | null; linkToko: string | null }>({
+type TokoInput = { nama: string; jenis: string; telp: string; status: boolean }
+const tokoSchema = Joi.object<TokoInput>({
   nama: Joi.string().trim().required(),
-  alamat: Joi.string().trim().allow('', null).default(null),
-  linkToko: Joi.string().trim().allow('', null).default(null),
+  jenis: Joi.string().trim().required(),
+  telp: Joi.string().trim().allow('').default(''),
+  status: Joi.boolean().strict().default(true),
 })
+const tokoUpdateSchema = Joi.object({
+  nama: Joi.string().trim(), jenis: Joi.string().trim(),
+  telp: Joi.string().trim().allow(''), status: Joi.boolean().strict(),
+}).min(1)
 
 const linkBarangSchema = Joi.object<{ id_barang: number }>({
   id_barang: Joi.number().integer().positive().required(),
 })
 
-function normalizeToko(body: { nama: string; alamat: string | null; linkToko: string | null }) {
-  return {
-    nama: body.nama,
-    alamat: body.alamat || null,
-    linkToko: body.linkToko || null,
-  }
-}
-
 export const tokoRouter = Router()
 
-// Stable frontend contract. AI evidence belongs to /api/ai/kandidat-supplier.
-const tokoSelect = { id: true, nama: true, alamat: true, linkToko: true } as const
+// Stable frontend contract. AI evidence belongs to /api/ai/toko.
+const tokoSelect = { id: true, nama: true, jenis: true, telp: true, status: true, created_at: true } as const
 
 tokoRouter.use(requireAuth)
 
 // GET /api/toko
 tokoRouter.get('/', async (_req, res) => {
   const rows = await prisma.toko.findMany({
-    where: { publicId: null },
     orderBy: { id: 'asc' },
     select: tokoSelect,
   })
@@ -41,7 +38,7 @@ tokoRouter.get('/', async (_req, res) => {
 
 // POST /api/toko
 tokoRouter.post('/', allowRoles('MANAJEMEN'), async (req, res) => {
-  const data = normalizeToko(validateBody(req, tokoSchema))
+  const data = validateBody(req, tokoSchema)
   const created = await prisma.toko.create({ data, select: tokoSelect })
   res.status(201).json(created)
 })
@@ -49,9 +46,9 @@ tokoRouter.post('/', allowRoles('MANAJEMEN'), async (req, res) => {
 // PUT /api/toko/:id
 tokoRouter.put('/:id', allowRoles('MANAJEMEN'), async (req, res) => {
   const id = parsePositiveInt(req.params.id, 'ID toko')
-  const data = normalizeToko(validateBody(req, tokoSchema))
+  const data = validateBody(req, tokoUpdateSchema)
 
-  const exists = await prisma.toko.findFirst({ where: { id, publicId: null } })
+  const exists = await prisma.toko.findFirst({ where: { id } })
   if (!exists) {
     throw new HttpError(404, 'Toko tidak ditemukan')
   }
@@ -71,7 +68,7 @@ tokoRouter.post('/:id/barang', allowRoles('MANAJEMEN'), async (req, res) => {
   const { id_barang: idBarang } = validateBody(req, linkBarangSchema)
 
   const [toko, bahan] = await Promise.all([
-    prisma.toko.findFirst({ where: { id: idToko, publicId: null } }),
+    prisma.toko.findFirst({ where: { id: idToko, status: true } }),
     prisma.bahanBaku.findFirst({ where: { id: idBarang, aktif: true } }),
   ])
 
@@ -94,7 +91,7 @@ tokoRouter.delete('/:id/barang/:barangId', allowRoles('MANAJEMEN'), async (req, 
   const idToko = parsePositiveInt(req.params.id, 'ID toko')
   const idBarang = parsePositiveInt(req.params.barangId, 'ID barang')
 
-  const toko = await prisma.toko.findFirst({ where: { id: idToko, publicId: null }, select: { id: true } })
+  const toko = await prisma.toko.findFirst({ where: { id: idToko, status: true }, select: { id: true } })
   if (!toko) throw new HttpError(404, 'Toko tidak ditemukan')
 
   await prisma.bahanToko.deleteMany({

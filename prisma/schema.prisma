@@ -182,47 +182,23 @@ model StockMovement {
 }
 
 model Toko {
-  id           Int           @id @default(autoincrement())
-  nama         String
-  alamat       String?
-  linkToko     String?
-  publicId     String?       @unique
-  profilPublik Json?
-  ratingPublik Decimal?      @db.Decimal(3, 2)
-  jumlahPenilaian Int?
-  urlRating    String?
-  tanggalAkses DateTime?
-  statusVerifikasi String   @default("OPERATIONAL")
-  nlpRingkasan Json?
-  llmRingkasan Json?
-  UlasanPublik SupplierReview[]
-  BahanToko    BahanToko[]
-  RestockItem  RestockItem[]
+  id Int @id @default(autoincrement())
+  nama String @unique
+  jenis String @default("SUPPLIER")
+  telp String @default("")
+  status Boolean @default(true)
+  created_at DateTime @default(now())
+  ai TokoAI?
+  BahanToko BahanToko[]
+  RestockItem RestockItem[]
   PesananItems PesananItem[]
 }
 
-model SupplierReview {
-  id String @id
-  tokoId Int
-  sourceUrl String
-  sourceReviewRef String
-  textKind String
-  text String
-  sourceDate DateTime?
-  accessedAt DateTime
-  annotatedAspect String
-  annotatedSentiment String
-  nlpPrediction Json
-  Toko Toko @relation(fields: [tokoId], references: [id])
-
-  @@index([tokoId])
-}
-
-// Directory evidence for AI. These IDs are never operational Toko IDs.
-model KandidatSupplierPublik {
+model TokoAI {
   id Int @id @default(autoincrement())
-  publicId String @unique
-  nama String
+  tokoId Int @unique
+  toko Toko @relation(fields: [tokoId], references: [id])
+  publicId String? @unique
   alamat String?
   linkToko String?
   profilPublik Json?
@@ -230,27 +206,27 @@ model KandidatSupplierPublik {
   jumlahPenilaian Int?
   urlRating String?
   tanggalAkses DateTime?
-  statusVerifikasi String @default("PUBLIC_CANDIDATE")
+  statusVerifikasi String @default("belum_terverifikasi")
   nlpRingkasan Json?
   llmRingkasan Json?
-  ulasan KandidatSupplierReview[]
+  ulasan UlasanToko[]
 }
 
-model KandidatSupplierReview {
+model UlasanToko {
   id String @id
-  kandidatId Int
+  tokoAiId Int
+  tokoAI TokoAI @relation(fields: [tokoAiId], references: [id])
+  sourceReviewRef String?
   sourceUrl String
-  sourceReviewRef String
   textKind String
-  text String
-  sourceDate DateTime?
-  accessedAt DateTime
-  annotatedAspect String
-  annotatedSentiment String
-  nlpPrediction Json
-  kandidat KandidatSupplierPublik @relation(fields: [kandidatId], references: [id])
-
-  @@index([kandidatId])
+  teks String
+  ratingUlasan Decimal? @db.Decimal(3, 2)
+  tanggalUlasan DateTime?
+  tanggalAkses DateTime
+  annotatedAspect String?
+  annotatedSentiment String?
+  hasilNlp Json?
+  @@index([tokoAiId])
 }
 
 model User {

@@ -10,6 +10,10 @@ export class HttpError extends Error {
 }
 
 export function sendError(res: Response, err: unknown) {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    if (err.code === 'P2002') return res.status(409).json({ error: 'Data dengan nama atau identitas yang sama sudah ada.' })
+    if (err.code === 'P2003') return res.status(400).json({ error: 'Referensi data tidak valid atau masih digunakan.' })
+  }
   if (err instanceof HttpError) {
     return res.status(err.status).json({ error: err.message })
   }

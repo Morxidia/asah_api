@@ -144,7 +144,7 @@ async function replyFromDatabase(pesan: string): Promise<string> {
 
   if (q.includes('toko') || q.includes('supplier')) {
     const tokos = await prisma.toko.findMany({
-      where: { publicId: null },
+      where: { status: true },
       orderBy: { nama: 'asc' },
       select: { nama: true },
     })
@@ -290,6 +290,20 @@ chatRouter.post('/', requireAuth, allowRoles('KOKI', 'MANAJEMEN'), async (req, r
         context.messages = [...context.messages, pesan.slice(0, 500)].slice(-6)
         return { action: 'clarify', outcome: 'needs_clarification',
           jawaban: 'Untuk belanja, tulis bahan dan jumlah yang kamu pilih. Contoh: “Beli Daging Kambing 2 kg”. Angka demo hanya untuk latihan.' }
+      }
+      const stockStatus = /\b(?:aman|bahaya|kritis|menipis)\b/iu.exec(pesan)
+      const stockStatusQuestion = stockStatus && (
+        /\b(?:stok|stock|bahan|barang)\b/iu.test(pesan)
+        || (/^(?:yang\s+)?(?:masih\s+)?(?:aman|bahaya|kritis|menipis)(?:\s+(?:apa\s+aja|apa\s+saja|mana\s+aja|mana\s+saja|saja))?[.!?]?$/iu.test(pesan)
+          && ['safe', 'low', 'stock', 'available'].includes(context.previousAction ?? ''))
+      )
+      if (stockStatusQuestion) {
+        const action = stockStatus[0].toLowerCase() === 'aman' ? 'safe' : 'low'
+        const reply = await answerAction({ action, message: '' }, pesan, requestId, signal)
+        context.previousAction = action
+        context.previousAssistantReply = String(reply.jawaban).slice(0, 1200)
+        context.messages = [...context.messages, pesan.slice(0, 500)].slice(-6)
+        return { ...reply, action }
       }
       const stock = stockQuestion(pesan)
       if (stock !== null) {
@@ -657,10 +671,10 @@ async function answerAction(
 ): Promise<Record<string, unknown>> {
   const { action, message } = decision
   const reply = (jawaban: string) => ({ jawaban, dataLabel: 'caller_context' })
-  if (['catalog', 'available', 'empty', 'low', 'stock', 'supplier', 'forecast', 'draft'].includes(action)) {
+  if (['catalog', 'available', 'safe', 'empty', 'low', 'stock', 'supplier', 'forecast', 'draft'].includes(action)) {
     const materials = await prisma.bahanBaku.findMany({
       where: activeMaterial,
-      orderBy: { nama: 'asc' }, include: { BahanToko: { include: { Toko: true } } },
+      orderBy: { nama: 'asc' }, include: { BahanToko: { where: { Toko: { status: true } }, include: { Toko: true } } },
     })
     const key = (value: string) => value.normalize('NFKC').toLowerCase().trim()
     const matches = materials.filter(item => key(item.nama).includes(key(message))
@@ -707,6 +721,7 @@ async function answerAction(
       if (message) rows = matches
     }
     if (action === 'available') rows = rows.filter(item => Number(item.stokTotal) > 0)
+    if (action === 'safe') rows = rows.filter(item => Number(item.stokTotal) > Number(item.stokMinimum))
     if (action === 'empty') rows = rows.filter(item => Number(item.stokTotal) === 0)
     if (action === 'low' || action === 'forecast') rows = rows.filter(
       item => Number(item.stokTotal) <= Number(item.stokMinimum),
@@ -746,6 +761,7 @@ function formatStock(
   const heading = process.env.SULTAF_LOCAL_DEMO_DATA === '1' ? 'Stok database latihan lokal' : 'Stok aktual'
   if (!rows.length) {
     if (action === 'low' || action === 'forecast') return heading + ' masih di atas minimum. Belum ada restock mendesak.'
+    if (action === 'safe') return 'Tidak ada bahan dengan stok di atas batas minimum.'
     if (action === 'empty') return 'Tidak ada bahan dengan stok nol.'
     if (action === 'stock') return 'Bahan tersebut belum ditemukan di Master Bahan.'
     return 'Belum ada bahan yang memenuhi kriteria.'
