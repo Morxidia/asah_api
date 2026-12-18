@@ -101,6 +101,7 @@ model PesananBelanja {
   status      PesananStatus @default(MENUNGGU)
   User        User          @relation(fields: [userId], references: [id])
   PesananItem PesananItem[]
+  Restock     Restock[]
 }
 
 model PesananItem {
@@ -117,25 +118,29 @@ model PesananItem {
 }
 
 model Restock {
-  id          Int           @id @default(autoincrement())
-  tanggal     DateTime      @default(now())
-  tokoId      Int
-  userId      Int
-  Toko        Toko          @relation(fields: [tokoId], references: [id])
-  User        User          @relation(fields: [userId], references: [id])
-  RestockItem RestockItem[]
+  id             Int             @id @default(autoincrement())
+  tanggal        DateTime        @default(now())
+  tokoId         Int
+  userId         Int
+  pesananId      Int?
+  Toko           Toko            @relation(fields: [tokoId], references: [id])
+  User           User            @relation(fields: [userId], references: [id])
+  PesananBelanja PesananBelanja? @relation(fields: [pesananId], references: [id])
+  RestockItem    RestockItem[]
 }
 
 model RestockItem {
   id            Int       @id @default(autoincrement())
   restockId     Int
   bahanId       Int
+  tokoId        Int?
   jumlah        Decimal   @db.Decimal(12, 3)
   jumlahTersisa Decimal   @db.Decimal(12, 3)
   harga         Decimal?  @db.Decimal(14, 2)
   expiredAt     DateTime?
   BahanBaku     BahanBaku @relation(fields: [bahanId], references: [id])
   Restock       Restock   @relation(fields: [restockId], references: [id])
+  Toko          Toko?     @relation(fields: [tokoId], references: [id])
 
   @@index([bahanId, expiredAt])
 }
@@ -195,6 +200,7 @@ model Toko {
   UlasanPublik SupplierReview[]
   BahanToko    BahanToko[]
   Restock      Restock[]
+  RestockItem  RestockItem[]
   PesananItems PesananItem[]
 }
 

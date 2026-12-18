@@ -178,14 +178,15 @@ export async function listPesanan(id?: number) {
   })
 }
 
-export async function listBarangMasuk() {
+export async function listBarangMasuk(id?: number) {
   const rows = await prisma.restock.findMany({
+    ...(id !== undefined ? { where: { id } } : {}),
     orderBy: { id: 'desc' },
-    include: { Toko: true, RestockItem: { include: { BahanBaku: true } } },
+    include: { Toko: true, RestockItem: { include: { BahanBaku: true, Toko: true } } },
   })
   return rows.map(r => ({
     id: r.id,
-    id_pesanan: null,
+    id_pesanan: r.pesananId,
     id_toko: r.tokoId,
     nama_toko: r.Toko.nama,
     tanggal: r.tanggal.toISOString().slice(0, 10),
@@ -193,8 +194,8 @@ export async function listBarangMasuk() {
     catatan: '',
     items: r.RestockItem.map(i => ({
       id_barang: i.bahanId,
-      id_toko: r.tokoId,
-      nama_toko: r.Toko.nama,
+      id_toko: i.tokoId ?? r.tokoId,
+      nama_toko: i.Toko?.nama ?? r.Toko.nama,
       nama_barang: i.BahanBaku.nama,
       satuan: i.BahanBaku.satuan,
       jumlah: Number(i.jumlah),
@@ -372,7 +373,7 @@ flowRouter.post('/barang-masuk', requireAuth, allowRoles('LOGISTIK', 'MANAJEMEN'
   const tanggal = parseDate(body.tanggal)
   const catatan = typeof body.catatan === 'string' ? body.catatan.trim() : 'Barang masuk'
 
-  const firstRestockId = await prisma.$transaction(async tx => {
+  const restockId = await prisma.$transaction(async tx => {
     if (idPesanan !== null) {
       const upd = await tx.pesananBelanja.updateMany({
         where: { id: idPesanan, status: 'MENUNGGU' },
@@ -381,45 +382,38 @@ flowRouter.post('/barang-masuk', requireAuth, allowRoles('LOGISTIK', 'MANAJEMEN'
       if (upd.count === 0) throw new HttpError(400, 'Pesanan tidak ditemukan atau sudah selesai')
     }
 
-    const byToko = new Map<number, FlowInput[]>()
-    for (const it of items) {
+    const resolvedItems = items.map(it => {
       const tId = it.id_toko ?? fallbackToko ?? firstToko
       if (!tId) throw new HttpError(400, 'Toko tidak ditemukan')
-      const arr = byToko.get(tId) ?? []
-      arr.push(it)
-      byToko.set(tId, arr)
-    }
+      return { ...it, tokoId: tId }
+    })
 
-    let createdId = 0
-    for (const [tokoId, group] of byToko) {
-      const restock = await tx.restock.create({
-        data: {
-          tokoId,
-          userId,
-          tanggal,
-          RestockItem: {
-            create: group.map(g => ({
-              bahanId: g.id_barang,
-              jumlah: g.jumlah,
-              jumlahTersisa: g.jumlah,
-              harga: g.harga,
-            })),
-          },
+    const restock = await tx.restock.create({
+      data: {
+        tokoId: fallbackToko ?? resolvedItems[0].tokoId,
+        userId,
+        pesananId: idPesanan,
+        tanggal,
+        RestockItem: {
+          create: resolvedItems.map(g => ({
+            bahanId: g.id_barang,
+            tokoId: g.tokoId,
+            jumlah: g.jumlah,
+            jumlahTersisa: g.jumlah,
+            harga: g.harga,
+          })),
         },
-      })
-      if (!createdId) createdId = restock.id
-      for (const g of group) {
-        if (g.harga > 0) {
-          await tx.bahanToko.upsert({
-            where: { bahanId_tokoId: { bahanId: g.id_barang, tokoId } },
-            update: { harga: g.harga },
-            create: { bahanId: g.id_barang, tokoId, harga: g.harga },
-          })
-        }
-      }
-    }
+      },
+    })
 
-    for (const it of items) {
+    for (const it of resolvedItems) {
+      if (it.harga > 0) {
+        await tx.bahanToko.upsert({
+          where: { bahanId_tokoId: { bahanId: it.id_barang, tokoId: it.tokoId } },
+          update: { harga: it.harga },
+          create: { bahanId: it.id_barang, tokoId: it.tokoId, harga: it.harga },
+        })
+      }
       await tx.bahanBaku.update({
         where: { id: it.id_barang },
         data: { stokTotal: { increment: it.jumlah } },
@@ -428,9 +422,9 @@ flowRouter.post('/barang-masuk', requireAuth, allowRoles('LOGISTIK', 'MANAJEMEN'
         data: { bahanId: it.id_barang, userId, tipe: 'IN', jumlah: it.jumlah, catatan },
       })
     }
-    return createdId
+    return restock.id
   })
 
-  const all = await listBarangMasuk()
-  res.status(201).json(all.find(m => m.id === firstRestockId))
+  const [created] = await listBarangMasuk(restockId)
+  res.status(201).json(created)
 })
