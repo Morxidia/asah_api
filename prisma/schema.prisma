@@ -32,6 +32,7 @@ model BahanToko {
   id        Int       @id @default(autoincrement())
   bahanId   Int
   tokoId    Int
+  harga     Decimal?  @db.Decimal(14, 2)
   BahanBaku BahanBaku @relation(fields: [bahanId], references: [id])
   Toko      Toko      @relation(fields: [tokoId], references: [id])
 

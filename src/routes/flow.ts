@@ -408,6 +408,15 @@ flowRouter.post('/barang-masuk', requireAuth, allowRoles('LOGISTIK', 'MANAJEMEN'
         },
       })
       if (!createdId) createdId = restock.id
+      for (const g of group) {
+        if (g.harga > 0) {
+          await tx.bahanToko.upsert({
+            where: { bahanId_tokoId: { bahanId: g.id_barang, tokoId } },
+            update: { harga: g.harga },
+            create: { bahanId: g.id_barang, tokoId, harga: g.harga },
+          })
+        }
+      }
     }
 
     for (const it of items) {
