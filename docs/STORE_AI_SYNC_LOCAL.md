@@ -28,4 +28,4 @@ Hasil: 44 baris Toko (19 aktif, 25 kandidat nonaktif), 44 TokoAI, 59 UlasanToko.
 
 Perubahan kontrak ini harus dibawa bersama patch FE. FE lama yang masih mengirim alamat/linkToko belum kompatibel untuk create karena jenis wajib. Jangan deploy API sendiri. Repo AE/DS tidak perlu mengganti pembacaan tabel secara langsung: API tetap menyuplai payload grounding; endpoint AI baru tersedia untuk konsumsi server berikutnya. Fetch repo AE/DS dilakukan untuk inventaris update; perubahan lokal keduanya dipertahankan dan tidak di-reset.
 
-Semua pekerjaan di laptop, belum push/merge GitHub atau deploy VPS.
+Implementasi dan migrasi diuji di laptop. Rilis melalui PR API dan FE yang saling bergantung; pengujian lokal ini tidak melakukan merge atau deploy VPS. Skema lengkap dan panduan migrasi: [STORE_AI_SCHEMA.md](STORE_AI_SCHEMA.md).
