@@ -24,3 +24,7 @@ dan memeriksa ulang kelayakan sebelum menerapkan rekomendasi ke keranjang.
 Endpoint baca ini memakai skema yang sudah tersedia. Deploy memerlukan key
 khusus AI yang dikelola di environment server. Kontrak frontend
 `/api/toko` dan `/api/barang` mengikuti versi tim FS.
+
+Adapter chat memakai payload yang kompatibel dengan FastAPI yang berjalan saat ini.
+Aktifkan `GENAI_INTERPRET_CONTEXT_V2=1` pada Express setelah FastAPI menerima
+`conversation_turns`, `cart_context`, `pending_materials`, dan `reply_language`.

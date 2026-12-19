@@ -43,6 +43,9 @@ globalThis.fetch = async (url, options) => {
   if (mode === 'offline') throw new Error('Offline')
   if (mode === 'array') return Response.json([])
   if (mode === 'bad') return Response.json({ action: 'invented', message: 'bad' })
+  for (const field of ['conversation_turns', 'cart_context', 'pending_materials', 'reply_language']) {
+    assert.equal(Object.hasOwn(body, field), mode === 'extended')
+  }
   assert.deepEqual(body.recent_requests, ['cek stok'])
   assert.equal(body.previous_action, 'supplier')
   assert.equal(body.has_supplier_offer, true)
@@ -53,6 +56,13 @@ await withConversation(1, 'case', async c => {
   const decision = await interpret('sesuai saran', c, 'test-request', signal)
   assert.equal(decision.action, 'cart_apply_supplier_offer')
 })
+process.env.GENAI_INTERPRET_CONTEXT_V2 = '1'
+mode = 'extended'
+await withConversation(1, 'case', async c => {
+  const decision = await interpret('sesuai saran', c, 'test-request', signal)
+  assert.equal(decision.action, 'cart_apply_supplier_offer')
+})
+delete process.env.GENAI_INTERPRET_CONTEXT_V2
 await withConversation(2, 'case', async c => assert.deepEqual(c.messages, []))
 mode = 'bad'; calls = 0
 await assert.rejects(interpret('x', { messages: [] }, 'test', signal), RoutingUnavailableError)

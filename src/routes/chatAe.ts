@@ -145,8 +145,12 @@ export async function interpret(
   message: string, context: Context, requestId: string, signal: AbortSignal, purchaseParts?: string[],
 ): Promise<Decision> {
   const payload = {
-    conversation_turns: context.turns ?? [], cart_context: context.cartItems?.slice(0,100) ?? [],
-    pending_materials: context.pendingPurchase ?? [], reply_language: context.language ?? "id",
+    ...(process.env.GENAI_INTERPRET_CONTEXT_V2 === '1' ? {
+      conversation_turns: context.turns ?? [],
+      cart_context: context.cartItems?.slice(0, 100) ?? [],
+      pending_materials: context.pendingPurchase ?? [],
+      reply_language: context.language ?? 'id',
+    } : {}),
     message, recent_requests: context.messages, routing_mode: 'actions', cart_enabled: true, public_supplier_directory: true,
     has_recipe_draft: Boolean(context.recipeDraft?.length),
     has_supplier_offer: Boolean(context.supplierOffer && context.supplierOffer.expiresAt > Date.now()),
