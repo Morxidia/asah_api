@@ -7,6 +7,7 @@ export type CartDecisionItem = { material: string; quantity?: number; unit?: str
 export type Decision = {
   action: string
   message: string
+  clarification?: string
   source_type?: string
   routing_source?: string
   routing_provider?: string
@@ -18,10 +19,16 @@ export type PendingBatch = { parts: string[]; missingIndex: number; material: st
 export type SupplierOffer = { version: number; choices: { itemId: number; supplierId: number }[]; expiresAt: number }
 
 export type Context = {
+  availabilityOffset?: number
   messages: string[]
+  turns?: { user: string; assistant: string }[]
+  language?: "id" | "en"
+  cartItems?: { material: string; quantity: string; unit: string; supplier: string | null }[]
   previousAssistantReply?: string
   previousAction?: string
   pendingPurchase?: string[]
+  supplierMaterials?: string[]
+  supplierView?: 'operational' | 'public'
   pendingBatch?: PendingBatch
   supplierOffer?: SupplierOffer
   forecastMaterials?: string[]
@@ -50,9 +57,12 @@ export async function withConversation<T>(
     let context: Context = { messages: [] }
     try {
       const saved = JSON.parse(await readFile(path, 'utf8'))
+      if (Number.isSafeInteger(saved.availabilityOffset) && saved.availabilityOffset >= 0) context.availabilityOffset = saved.availabilityOffset
       if (Array.isArray(saved.messages)) {
         context.messages = saved.messages.filter((item: unknown) => typeof item === 'string').slice(-6)
       }
+      if (Array.isArray(saved.turns)) context.turns = saved.turns.filter((t: any) => typeof t?.user === 'string' && typeof t?.assistant === 'string').slice(-6).map((t: any) => ({user:t.user.slice(0,500),assistant:t.assistant.slice(0,1200)}))
+      if (saved.language === 'en' || saved.language === 'id') context.language = saved.language
       if (typeof saved.previousAssistantReply === 'string') {
         context.previousAssistantReply = saved.previousAssistantReply.slice(0, 1200)
       }
@@ -64,6 +74,12 @@ export async function withConversation<T>(
           (item: unknown): item is string => typeof item === 'string' && item.length > 0 && item.length <= 150,
         ).slice(0, 6)
       }
+      if (Array.isArray(saved.supplierMaterials)) {
+        context.supplierMaterials = saved.supplierMaterials
+          .filter((name: unknown): name is string => typeof name === 'string' && name.length > 0 && name.length <= 150)
+          .slice(0, 8)
+      }
+      if (saved.supplierView === 'public' || saved.supplierView === 'operational') context.supplierView = saved.supplierView
       const batch = saved.pendingBatch
       if (Array.isArray(batch?.parts) && batch.parts.length >= 2 && batch.parts.length <= 10
         && batch.parts.every((part: unknown) => typeof part === 'string' && part.length > 0 && part.length <= 500)
@@ -97,6 +113,7 @@ export async function withConversation<T>(
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
     const result = await operation(context)
+    delete context.cartItems
     const temporary = path + '.' + randomUUID() + '.tmp'
     await writeFile(temporary, JSON.stringify(context), { mode: 0o600 })
     await rename(temporary, path)
@@ -128,9 +145,15 @@ export async function interpret(
   message: string, context: Context, requestId: string, signal: AbortSignal, purchaseParts?: string[],
 ): Promise<Decision> {
   const payload = {
+    ...(process.env.GENAI_INTERPRET_CONTEXT_V2 === '1' ? {
+      conversation_turns: context.turns ?? [],
+      cart_context: context.cartItems?.slice(0, 100) ?? [],
+      pending_materials: context.pendingPurchase ?? [],
+      reply_language: context.language ?? 'id',
+    } : {}),
     message, recent_requests: context.messages, routing_mode: 'actions', cart_enabled: true, public_supplier_directory: true,
     has_recipe_draft: Boolean(context.recipeDraft?.length),
-    has_supplier_offer: context.previousAction === 'supplier' && Boolean(context.supplierOffer),
+    has_supplier_offer: Boolean(context.supplierOffer && context.supplierOffer.expiresAt > Date.now()),
     ...(purchaseParts?.length ? { purchase_parts: purchaseParts } : {}),
     ...(context.previousAssistantReply ? { previous_assistant_reply: context.previousAssistantReply } : {}),
     ...(context.previousAction ? { previous_action: context.previousAction === 'forecast_demo' ? 'forecast' : context.previousAction } : {}),
