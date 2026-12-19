@@ -3,6 +3,7 @@ import { Router } from 'express'
 import type { Request, Response, NextFunction } from 'express'
 import { prisma } from '../prisma.ts'
 import { HttpError, parsePositiveInt } from '../http.ts'
+import { operationalSuppliers } from './supplierDirectory.ts'
 
 export const aiSupplierRouter = Router()
 function requireAiKey(req: Request, _res: Response, next: NextFunction) {
@@ -40,6 +41,22 @@ aiSupplierRouter.get('/publik/:publicId', async (req, res) => {
   const row = await prisma.tokoAI.findUnique({ where: { publicId: req.params.publicId }, include })
   if (!row) throw new HttpError(404, 'Profil AI toko tidak ditemukan')
   res.json(present(row))
+})
+aiSupplierRouter.get('/rekomendasi', async (req, res) => {
+  if (typeof req.query.bahanId !== 'string' || (req.query.limit !== undefined && typeof req.query.limit !== 'string')) {
+    throw new HttpError(400, 'ID bahan dan limit harus berupa angka tunggal')
+  }
+  const bahanId = parsePositiveInt(req.query.bahanId, 'ID bahan')
+  const limit = parsePositiveInt(req.query.limit ?? '3', 'Limit')
+  if (bahanId > 2147483647 || limit > 10) throw new HttpError(400, 'ID bahan atau limit di luar rentang')
+  const material = await prisma.bahanBaku.findFirst({
+    where: { id: bahanId, aktif: true }, select: { id: true, nama: true, satuan: true },
+  })
+  if (!material) throw new HttpError(404, 'Bahan aktif tidak ditemukan')
+  res.setHeader('Cache-Control', 'no-store')
+  const items = await operationalSuppliers(material.id, limit)
+  res.json({ material, items, dataLabel: items.some(item => item.verification === 'DS_DEMO')
+    ? 'caller_context_and_synthetic_demo' : 'caller_context' })
 })
 aiSupplierRouter.get('/:tokoId', async (req, res) => {
   const row = await prisma.tokoAI.findUnique({ where: { tokoId: parsePositiveInt(req.params.tokoId, 'ID toko') }, include })
