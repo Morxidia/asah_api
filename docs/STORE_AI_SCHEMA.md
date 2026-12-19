@@ -17,14 +17,14 @@ erDiagram
 | --- | --- | --- |
 | id | integer | PK, autoincrement; ID lama dipertahankan |
 | nama | text | wajib, unik |
-| jenis | text | wajib; default database SUPPLIER; POST API tetap mewajibkan field |
+| jenis | text | wajib di database; default database dan POST API SUPPLIER; body POST boleh tidak mengirim field |
 | telp | text | wajib, default string kosong |
 | status | boolean | default true; false berarti nonaktif |
 | created_at | timestamp(3) | default CURRENT_TIMESTAMP |
 
 GET `/api/toko` mengembalikan array dengan tepat keenam field tersebut. Daftar memuat toko nonaktif untuk pengelolaan. Pilihan bahan/transaksi serta rekomendasi supplier yang bisa dipilih ke keranjang memakai status=true. Hasil direktori publik tidak langsung berarti toko aktif.
 
-POST `/api/toko`: `{ "nama": "Supplier contoh", "jenis": "SUPPLIER", "telp": "", "status": true }`.
+POST `/api/toko`: `jenis` opsional; jika tidak dikirim, API mengisinya dengan `SUPPLIER`. Contoh body: `{ "nama": "Supplier contoh", "telp": "", "status": true }`.
 PUT `/api/toko/:id`: minimal satu dari nama/jenis/telp/status; update parsial tidak menghapus kolom lain. `status` harus boolean, bukan 0/1 atau string. Mutasi memerlukan role MANAJEMEN. Nama duplikat menghasilkan 409.
 
 ## TokoAI — metadata dan hasil model

@@ -9,15 +9,17 @@ import ts from 'typescript'
 const folder = await mkdtemp(join(tmpdir(), 'sultaf-toko-'))
 await mkdir(join(folder, 'routes'))
 const row = { id: 1, nama: 'Toko uji', jenis: 'SUPPLIER', telp: '', status: true, created_at: '2026-12-18T00:00:00.000Z',
-  profilPublik: { internal: true }, llmRingkasan: { internal: true } }
-const select = { id: true, nama: true, jenis: true, telp: true, status: true, created_at: true }
+  ai: { alamat: 'Alamat uji' }, profilPublik: { internal: true }, llmRingkasan: { internal: true } }
+const select = { id: true, nama: true, jenis: true, telp: true, status: true, created_at: true,
+  ai: { select: { alamat: true } } }
+const responseFields = ['id', 'nama', 'jenis', 'telp', 'status', 'created_at', 'alamat']
 const present = args => {
   assert.deepEqual(args.select, select)
   return Object.fromEntries(Object.keys(args.select).map(k => [k, row[k]]))
 }
 globalThis.supplierContractPrisma = { toko: {
   findMany: async args => { assert.equal(args.where, undefined); return [present(args)] },
-  create: async args => present(args),
+  create: async args => { assert.equal(args.data.jenis, 'SUPPLIER'); return present(args) },
   findFirst: async args => { assert.deepEqual(args.where, { id: 1 }); return row },
   update: async args => present(args),
 } }
@@ -45,8 +47,12 @@ try {
       ...(method === 'GET' ? {} : { body: JSON.stringify({ nama: row.nama, jenis: row.jenis }) }) })
     assert.equal(response.status, status)
     const payload = await response.json()
-    assert.deepEqual(Object.keys(method === 'GET' ? payload[0] : payload).sort(), Object.keys(select).sort())
+    assert.deepEqual(Object.keys(method === 'GET' ? payload[0] : payload).sort(), responseFields.sort())
   }
+  const defaultJenisResponse = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nama: row.nama }) })
+  assert.equal(defaultJenisResponse.status, 201)
+  assert.equal((await defaultJenisResponse.json()).jenis, 'SUPPLIER')
   assert.equal((await fetch(url + '/kandidat-publik')).status, 404)
-  console.log('PASS: GET/POST/PUT toko expose only FE fields; public directory route is absent.')
+  console.log('PASS: GET/POST/PUT toko expose only FE fields; POST defaults jenis to SUPPLIER; public directory route is absent.')
 } finally { server.close() }
