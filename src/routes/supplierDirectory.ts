@@ -1,90 +1,121 @@
 import { prisma } from '../prisma.ts'
-import { callAe } from './chatAe.ts'
+import type { Prisma } from '@prisma/client'
 
-export function productCategory(message: string): string[] {
-  const q = message.normalize('NFKC').toLowerCase()
-  if (/kambing|domba/.test(q)) return ['daging kambing', 'karkas kambing', 'goat meat']
-  if (/ayam/.test(q)) return ['daging ayam', 'ayam potong', 'ayam broiler']
-  if (/sapi|beef/.test(q)) return ['daging sapi', 'beef']
-  if (/basmati/.test(q)) return ['basmati']
-  if (/beras/.test(q)) return ['beras']
-  if (/rempah|bumbu/.test(q)) return ['rempah', 'bumbu']
-  return [q.trim()]
+export function eligibleSupplier(): Prisma.TokoWhereInput {
+  const statuses = ['OPERATIONAL']
+  if (process.env.SULTAF_LOCAL_DEMO_DATA === '1') statuses.push('DS_DEMO')
+  return { status: true, ai: { is: { statusVerifikasi: { in: statuses } } } }
 }
 
-type SupplierChoice = { supplierId: number; label: string }
-
-export function publicCandidates(message: string, requestId: string, signal: AbortSignal): Promise<string>
-export function publicCandidates(message: string, requestId: string, signal: AbortSignal, compact: true): Promise<SupplierChoice | null>
-export async function publicCandidates(message: string, requestId: string, signal: AbortSignal, compact = false): Promise<string | SupplierChoice | null> {
-  const terms = productCategory(message)
-  if (!terms[0]) return compact ? null : ''
-  const profiles = await prisma.tokoAI.findMany({ where: { publicId: { not: null } }, include: { toko: true }, orderBy: { publicId: 'asc' } })
-  const stores = profiles.map(row => ({ ...row, publicId: row.publicId!, nama: row.toko.nama }))
-  const selected = stores.filter(store => {
-    const profile = store.profilPublik as Record<string, unknown> | null
-    const products = String(profile?.produk_bukti || '').toLowerCase()
-    return terms.some(term => products.includes(term))
-  }).slice(0, 10)
-  if (!selected.length) return compact ? null : ''
-  let ordered = selected.slice(0, 5)
-  try {
-    const result = await callAe('supplier/grounded', {
-      message,
-      candidates: selected.map(store => {
-        const profile = store.profilPublik as Record<string, unknown>
-        const summary = store.llmRingkasan as { strengths?: string[]; cautions?: string[] } | null
-        const nlp = store.nlpRingkasan as { aspectCounts?: Record<string, number> } | null
-        return { public_id: store.publicId, name: store.nama,
-          products: String(profile.produk_bukti).split('|'),
-          annotated_strengths: summary?.strengths || [], annotated_cautions: summary?.cautions || [],
-          nlp_aspects: nlp?.aspectCounts || {} }
-      }),
-    }, requestId, signal)
-    if (Array.isArray(result.selected_ids) && result.selected_ids.length >= 1
-      && result.selected_ids.length <= 5 && new Set(result.selected_ids).size === result.selected_ids.length
-      && result.selected_ids.every(id => selected.some(store => store.publicId === id))) {
-      ordered = result.selected_ids.map(id => selected.find(store => store.publicId === id)!)
-    }
-  } catch {
-    // A sourced candidate list stays usable when the narrative provider is unavailable.
+export function approvedMaterial(profile: Prisma.JsonValue | null, materialId: number) {
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile) || !('aiSupplierApprovals' in profile)) {
+    return true // Existing suppliers keep the scope assigned by Full Stack.
   }
-  const number = new Intl.NumberFormat('id-ID')
-  // Inactive public candidates are evidence only; cart supplier selection requires status=true.
-  if (compact) return null
-  const sources: string[] = []
-  const listings = ordered.map((store, index) => {
-      const profile = store.profilPublik as Record<string, unknown>
-      const summary = store.llmRingkasan as { strengths?: string[]; cautions?: string[] } | null
-      const products = String(profile.produk_bukti || '').split('|').join(', ')
-      const rating = store.ratingPublik !== null
-        ? number.format(Number(store.ratingPublik)) + '/5'
-          + (store.jumlahPenilaian == null ? '' : ' (' + number.format(store.jumlahPenilaian) + ' entri)')
-          + (store.tanggalAkses ? ', diakses ' + store.tanggalAkses.toISOString().slice(0, 10) : '')
-        : 'Rating belum tersedia'
-      const position = index + 1
-      if (store.linkToko) sources.push(position + '. Profil — ' + store.linkToko)
-      if (store.urlRating && store.urlRating !== store.linkToko) {
-        sources.push(position + '. Rating — ' + store.urlRating)
-      }
-      return [
-        position + '. ' + store.nama,
-        products ? '   Produk — ' + products : null,
-        '   ' + rating,
-        summary?.strengths?.length ? '   Ulasan positif — ' + summary.strengths.join(', ') : null,
-        summary?.cautions?.length ? '   Keluhan — ' + summary.cautions.join(', ') : null,
-      ].filter(Boolean).join('\n')
-  })
-  return '\n\nKandidat dari direktori publik\n\n' + listings.join('\n\n')
-    + '\n\nRating dicatat saat sumber diakses. Konfirmasi harga dan ketersediaan ke toko.'
-    + (sources.length ? '\n\nSumber\n' + sources.join('\n') : '')
+  const approvals = profile.aiSupplierApprovals
+  return Array.isArray(approvals) && approvals.some(entry =>
+    entry && typeof entry === 'object' && !Array.isArray(entry) && entry.bahanId === materialId)
 }
 
-export async function recommendCartSupplier(materialName: string, materialId: number | null, requestId: string, signal: AbortSignal) {
-  if (materialId === null) return null
-  const link = await prisma.bahanToko.findFirst({
-    where: { bahanId: materialId, Toko: { status: true } }, orderBy: [{ Toko: { nama: 'asc' } }, { tokoId: 'asc' }],
-    select: { Toko: { select: { id: true, nama: true } } },
+export async function operationalSuppliers(materialId: number, limit = 3) {
+  const links = await prisma.bahanToko.findMany({
+    where: { bahanId: materialId, BahanBaku: { aktif: true }, Toko: eligibleSupplier() },
+    select: {
+      harga: true,
+      Toko: { select: { id: true, nama: true, ai: { select: {
+        statusVerifikasi: true, ratingPublik: true, jumlahPenilaian: true, urlRating: true, tanggalAkses: true,
+        profilPublik: true,
+      } } } },
+    },
   })
-  return link ? { supplierId: link.Toko.id, label: link.Toko.nama + ' (supplier terdaftar, rating belum tersedia)' } : null
+  return links.filter(({ Toko }) => approvedMaterial(Toko.ai?.profilPublik ?? null, materialId)).map(({ harga, Toko }) => {
+    const evidence = Toko.ai!
+    const rating = evidence.ratingPublik == null ? null : Number(evidence.ratingPublik)
+    const sourcedRating = evidence.urlRating && rating !== null && rating > 0 && rating <= 5 ? rating : null
+    return {
+      supplierId: Toko.id, name: Toko.nama, price: harga == null ? null : Number(harga),
+      rating: sourcedRating, ratingCount: sourcedRating === null ? null : evidence.jumlahPenilaian,
+      ratingSource: sourcedRating === null ? null : evidence.urlRating,
+      accessedAt: sourcedRating === null ? null : evidence.tanggalAkses,
+      verification: evidence.statusVerifikasi,
+    }
+  }).sort((a, b) => Number(a.verification === 'DS_DEMO') - Number(b.verification === 'DS_DEMO')
+    || (b.rating ?? 0) - (a.rating ?? 0)
+    || (b.ratingCount ?? 0) - (a.ratingCount ?? 0)
+    || (a.price ?? Infinity) - (b.price ?? Infinity)
+    || a.name.localeCompare(b.name, 'id') || a.supplierId - b.supplierId).slice(0, limit)
+}
+
+export function supplierLabel(choice: Awaited<ReturnType<typeof operationalSuppliers>>[number]) {
+  const number = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 })
+  const kind = choice.verification === 'DS_DEMO' ? 'toko demo' : 'supplier operasional'
+  const evidence = choice.rating === null ? 'rating bersumber belum tersedia'
+    : number.format(choice.rating) + '/5' + (choice.ratingCount ? ' dari ' + number.format(choice.ratingCount) + ' penilaian' : '')
+  return choice.name + ' (' + kind + ', ' + evidence + ')'
+}
+
+const productWords = (value: string) => value.normalize('NFKC').toLocaleLowerCase('id')
+  .replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+const ratableSource = (url: string | null) => Boolean(url && /^https?:\/\//iu.test(url))
+
+export async function publicCandidateDirectory(materialName: string, material?: { id: number; satuan: string }) {
+  const name = productWords(materialName)
+  if (!name) return { text: '', shopIds: [] }
+  const terms = name === 'ayam' || name === 'daging ayam' ? ['daging ayam', 'ayam potong', 'ayam broiler']
+    : name === 'kambing' || name === 'daging kambing' ? ['daging kambing', 'karkas kambing', 'goat meat']
+    : name === 'beras basmati' ? ['beras basmati', 'basmati rice'] : [name]
+  const profiles = await prisma.tokoAI.findMany({
+    where: { publicId: { not: null }, statusVerifikasi: 'PUBLIC_CANDIDATE' },
+    include: { toko: { select: { nama: true } } },
+  })
+  const candidates = profiles.flatMap(store => {
+    const profile = store.profilPublik
+    if (!profile || typeof profile !== 'object' || Array.isArray(profile) || typeof profile.produk_bukti !== 'string') return []
+    const products = profile.produk_bukti.split('|').map(product => product.trim())
+    const evidence = products.filter(product => terms.some(term => (' ' + productWords(product) + ' ').includes(' ' + term + ' ')))
+    if (!evidence.length) return []
+    const rating = Number(store.ratingPublik)
+    return [{ store, evidence, rating: rating > 0 && rating <= 5 && ratableSource(store.urlRating) ? rating : null }]
+  }).sort((a,b) => (b.rating ?? 0)-(a.rating ?? 0)
+    || (a.rating !== null && b.rating !== null ? (b.store.jumlahPenilaian ?? 0)-(a.store.jumlahPenilaian ?? 0) : 0)
+    || a.store.toko.nama.localeCompare(b.store.toko.nama,'id')).slice(0,3)
+  if (!candidates.length) return { text: '', shopIds: [] }
+
+  const links = material ? await prisma.bahanToko.findMany({
+    where: { bahanId: material.id, tokoId: { in: candidates.map(({store}) => store.tokoId) }, harga: { gt: 0 } },
+    select: { tokoId: true, harga: true },
+  }) : []
+  const money = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 })
+  const lines = candidates.map(({ store, evidence, rating }) => {
+    const price = links.find(link => link.tokoId === store.tokoId)?.harga
+    const ratingText = rating === null ? 'rating bersumber belum tersedia'
+      : money.format(rating) + '/5' + (store.jumlahPenilaian == null ? '' : ' dari ' + money.format(store.jumlahPenilaian) + ' penilaian')
+    const priceText = price != null && material ? 'harga tercatat Rp' + money.format(Number(price)) + '/' + material.satuan
+      : 'harga bahan belum tersedia'
+    const source = rating !== null ? store.urlRating : store.linkToko
+    const summary = store.llmRingkasan as { strengths?: string[]; cautions?: string[] } | null
+    const review = [
+      summary?.strengths?.length ? 'dipuji soal ' + summary.strengths.slice(0, 2).join(', ') : '',
+      summary?.cautions?.length ? 'keluhan soal ' + summary.cautions.slice(0, 2).join(', ') : '',
+    ].filter(Boolean).join(' · ')
+    return '• ' + store.toko.nama + ' — ' + ratingText + ', ' + priceText
+      + '\n  Produk: ' + evidence.join(', ')
+      + (review ? '\n  Catatan ulasan toko: ' + review : '')
+      + (ratableSource(source) ? '\n  ' + (rating !== null ? 'Sumber rating: ' : 'Profil: ') + source : '')
+      + (store.tanggalAkses ? ' (diakses ' + store.tanggalAkses.toISOString().slice(0,10) + ')' : '')
+  })
+  return {
+    text: 'Kandidat publik untuk ' + materialName + '\n\n' + lines.join('\n\n')
+      + '\n\nKonfirmasi harga dan stok langsung ke toko. Kandidat publik belum otomatis menjadi supplier operasional.',
+    shopIds: candidates.map(({store}) => store.tokoId),
+  }
+}
+
+export async function publicCandidates(materialName: string, material?: { id: number; satuan: string }) {
+  return (await publicCandidateDirectory(materialName, material)).text
+}
+
+export async function recommendCartSupplier(materialId: number | null) {
+  if (materialId === null) return null
+  const [choice] = await operationalSuppliers(materialId, 1)
+  return choice ? { supplierId: choice.supplierId, label: supplierLabel(choice) } : null
 }

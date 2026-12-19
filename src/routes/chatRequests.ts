@@ -1,3 +1,4 @@
+import { shoppingTelegram } from './chatLanguage.ts'
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../prisma.ts'
@@ -23,13 +24,14 @@ export async function submitCart(userId: number, conversationId: string) {
   })
   return result
     ? { action: 'request_submitted', outcome: 'pending_approval',
-      jawaban: 'Draft belanja #' + result.id + ' sudah diajukan ke Manajemen. Status ' + result.status
+      jawaban: 'Draft belanja #' + result.id + ' sudah diajukan ke Manajemen. Telegram baru dikirim setelah disetujui dan dikonfirmasi Manajemen. Status ' + result.status
         + '. Manajemen dapat mengetik “lihat pengajuan koki”, lalu “setujui pengajuan ' + result.id + '” atau “tolak pengajuan ' + result.id + '”.' }
     : { action: 'request_submitted', outcome: 'needs_clarification', jawaban: 'Keranjang masih kosong. Masukkan draft atau bahan terlebih dahulu.' }
 }
 
 export async function reviewCommand(message: string, user: Pick<AuthUser, 'id' | 'role'>,
   context: Context, requestId: string, signal: AbortSignal) {
+  message = message.trim().replace(/^(?:please |tolong )/iu, '').replace(/^(?:show|list) (?:chef )?requests[.!?]?$/iu, 'lihat pengajuan koki').replace(/^(approve|reject|view) request/iu, (_, verb: string) => ({approve:'setujui',reject:'tolak',view:'lihat'}[verb.toLowerCase()] + ' pengajuan'))
   if (/^(?:lihat|cek|daftar|tampilkan)\s+pengajuan(?:\s+(?:koki|belanja|saya))?[.!?]?$/iu.test(message)) {
     const requests = await prisma.chatPurchaseRequest.findMany({
       where: user.role === 'MANAJEMEN' ? { status: 'PENDING' } : { userId: user.id },
@@ -54,7 +56,9 @@ export async function reviewCommand(message: string, user: Pick<AuthUser, 'id' |
   })
   if (!updated.count) return { action: 'requests', jawaban: 'Pengajuan #' + id + ' sudah ' + request.status + '. Untuk melihatnya, ketik “lihat pengajuan ' + id + '”.' }
   if (status === 'REJECTED') return { action: 'requests', outcome: 'rejected', jawaban: 'Pengajuan #' + id + ' ditolak.' }
-  const text = 'Pengajuan Koki #' + id + ' · DISETUJUI MANAJEMEN\n' + (request.snapshot as {text:string}).text
+  const saved = request.snapshot as unknown as {text:string; items?: Parameters<typeof shoppingTelegram>[0]}
+  const text = saved.items?.length ? telegramPreviewText(shoppingTelegram(saved.items, id))
+    : 'Pengajuan Koki #' + id + ' · DISETUJUI MANAJEMEN\n' + saved.text
   if (text.length > 4000) return {action:'requests',outcome:'approved',jawaban:'Pengajuan disetujui. Ringkasan melebihi batas Telegram, tinjau rincian pengajuan.'}
   const proposal = await callAe('actions/telegram/preview', { text }, requestId, signal).catch(async error => {
     await prisma.chatPurchaseRequest.updateMany({where:{id,status:'APPROVED',reviewedBy:user.id},

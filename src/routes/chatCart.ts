@@ -1,3 +1,5 @@
+import { shoppingTelegram } from './chatLanguage.ts'
+import { approvedMaterial, eligibleSupplier } from './supplierDirectory.ts'
 import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
 import { allowRoles, requireAuth } from '../auth.ts'
@@ -61,6 +63,17 @@ function askSupplier(cart: Cart | null) {
   return cart?.items.some(item => !item.supplierName)
     ? '\n\nMau beli dari toko mana? Kalau belum punya pilihan, minta rekomendasi toko.'
     : ''
+}
+
+function addedItemsText(cart: Cart, previous: Item[]) {
+  const quantities = new Map(previous.map(item => [item.id, item.quantity]))
+  const added = cart.items.flatMap(item => {
+    const before = quantities.get(item.id)
+    const quantity = before ? item.quantity.sub(before) : item.quantity
+    return quantity.gt(0) ? [itemLabel({ ...item, quantity })] : []
+  })
+  return 'Baru ditambahkan\n' + added.join('\n')
+    + '\n\nTotal ' + cart.items.length + ' item di keranjang. Ketik “lihat keranjang” untuk rincian lengkap.'
 }
 
 async function lockedCart(tx: Prisma.TransactionClient, userId: number, conversationId: string) {
@@ -132,14 +145,17 @@ async function addCartItem(
   }
   const materials = await materialChoices(tx, input.material)
   if (materials.length > 1) return 'Pilih bahan yang dimaksud: ' + materials.map(row => row.nama).join(', ') + '.'
-  const stores = input.supplier ? await tx.toko.findMany({
-    where: { nama: { equals: clean(input.supplier), mode: 'insensitive' }, status: true },
-    select: { id: true, nama: true }, take: 2,
-  }) : []
-  if (input.supplier && stores.length !== 1) return 'Nama supplier belum bisa dicocokkan. Sebutkan nama toko yang tercatat, atau tambahkan bahan tanpa supplier dulu.'
   const material = materials[0]
+  if (input.supplier && !material) return 'Sebutkan bahan sesuai Master Bahan sebelum memilih supplier.'
+  const stores = input.supplier ? await tx.toko.findMany({
+    where: { nama: { equals: clean(input.supplier), mode: 'insensitive' }, ...eligibleSupplier(),
+      BahanToko: { some: { bahanId: material.id } } },
+    select: { id: true, nama: true, ai: { select: { profilPublik: true } } }, take: 2,
+  }) : []
+  const eligible = stores.filter(store => approvedMaterial(store.ai?.profilPublik ?? null, material.id))
+  if (input.supplier && eligible.length !== 1) return 'Toko itu belum terdaftar sebagai supplier yang sesuai untuk bahan ini. Pilih rekomendasi lain atau tambahkan bahannya tanpa supplier dulu.'
   if (requireKnownMaterial && !material) return '“' + input.material + '” belum ada di Master Bahan.'
-  const store = stores[0]
+  const store = eligible[0]
   const materialName = material?.nama ?? clean(input.material)
   if (materialName.length > 150 || (store?.nama.length ?? 0) > 150) return 'Nama bahan atau toko terlalu panjang untuk keranjang.'
   const units = ({ g: ['g', 'gram', 'gr'], kg: ['kg', 'kilo'], l: ['l', 'liter'] }[amount.unit] ?? [amount.unit])
@@ -193,14 +209,16 @@ export async function answerCartAction(userId: number, conversationId: string, d
   }
   return prisma.$transaction(async tx => {
     const cart = await lockedCart(tx, userId, conversationId)
+    const previous = decision.action === 'cart_add' ? await tx.chatCartItem.findMany({ where: { cartId: cart.id } }) : []
     const clarification = decision.action === 'cart_add'
       ? await addCartItem(tx, cart.id, input, original)
       : await changeNamedItem(tx, cart.id, decision, original)
     if (clarification) return { action: decision.action, outcome: 'needs_clarification', jawaban: clarification }
     const current = await changedCart(tx, cart.id)
-    const status = { cart_add: 'Bahan ditambahkan.', cart_update: 'Jumlah diperbarui.', cart_remove: 'Bahan dihapus.' }
+    const status = { cart_add: 'Siap, sudah masuk keranjang.', cart_update: 'Jumlah diperbarui.', cart_remove: 'Bahan dihapus.' }
     return { action: decision.action, outcome: 'cart_updated',
-      jawaban: status[decision.action as keyof typeof status] + '\n\n' + cartText(current) + askSupplier(current),
+      jawaban: status[decision.action as keyof typeof status] + '\n\n'
+        + (decision.action === 'cart_add' ? addedItemsText(current, previous) : cartText(current)) + askSupplier(current),
       cart: snapshot(current, conversationId) }
   })
 }
@@ -213,13 +231,14 @@ export async function addCartBatch(
   try {
     return await prisma.$transaction(async tx => {
       const cart = await lockedCart(tx, userId, conversationId)
+      const previous = await tx.chatCartItem.findMany({ where: { cartId: cart.id } })
       for (const { item, original } of entries) {
         const clarification = await addCartItem(tx, cart.id, item, original, true)
         if (clarification) throw new HttpError(422, clarification)
       }
       const current = await changedCart(tx, cart.id)
       return { action: 'cart_add', outcome: 'cart_updated',
-        jawaban: 'Semua bahan ditambahkan.\n\n' + cartText(current) + askSupplier(current),
+        jawaban: 'Semua bahan ditambahkan.\n\n' + addedItemsText(current, previous) + askSupplier(current),
         cart: snapshot(current, conversationId) }
     })
   } catch (error) {
@@ -229,23 +248,64 @@ export async function addCartBatch(
   }
 }
 
-export async function applySupplierOffer(userId: number, conversationId: string, offer: SupplierOffer) {
+type QuantityChange = { item: NonNullable<Decision['cart_item']>; original: string }
+
+export async function applySupplierOffer(
+  userId: number, conversationId: string, offer: SupplierOffer, changes: QuantityChange[] = [],
+) {
   const stale = { action: 'cart_supplier', outcome: 'needs_clarification',
     jawaban: 'Pilihan toko tadi sudah tidak berlaku. Minta rekomendasi toko terbaru untuk keranjang.' }
   return prisma.$transaction(async tx => {
     const cart = await lockedCart(tx, userId, conversationId)
     if (cart.version !== offer.version || !offer.choices.length) return stale
-    const items = await tx.chatCartItem.findMany({ where: { cartId: cart.id, supplierId: null,
-      id: { in: offer.choices.map(choice => choice.itemId) } } })
-    const stores = await tx.toko.findMany({ where: { id: { in: offer.choices.map(choice => choice.supplierId) }, status: true },
-      select: { id: true, nama: true } })
-    if (items.length !== offer.choices.length || !offer.choices.every(choice => stores.some(store => store.id === choice.supplierId))) return stale
-    for (const { itemId, supplierId } of offer.choices) {
-      const store = stores.find(candidate => candidate.id === supplierId)!
+    const currentItems = await tx.chatCartItem.findMany({ where: { cartId: cart.id } })
+    const items = currentItems.filter(item => item.supplierId === null && offer.choices.some(choice => choice.itemId === item.id))
+    const links = await tx.bahanToko.findMany({
+      where: { tokoId: { in: offer.choices.map(choice => choice.supplierId) },
+        bahanId: { in: items.flatMap(item => item.materialId == null ? [] : [item.materialId]) },
+        BahanBaku: { aktif: true }, Toko: eligibleSupplier() },
+      select: { bahanId: true, tokoId: true, Toko: { select: { nama: true, ai: { select: { profilPublik: true } } } } },
+    })
+    const verified = offer.choices.map(choice => ({
+      ...choice,
+      shop: links.find(link => link.tokoId === choice.supplierId
+        && items.find(item => item.id === choice.itemId)?.materialId === link.bahanId
+        && approvedMaterial(link.Toko.ai?.profilPublik ?? null, link.bahanId)),
+    }))
+    if (items.length !== offer.choices.length || !verified.every(choice => choice.shop)) return stale
+
+    const quantityUpdates = new Map<number, NonNullable<ReturnType<typeof requestedQuantity>>>()
+    for (const { item, original } of changes) {
+      const exact = currentItems.filter(row => words(row.materialName) === words(item.material))
+      const matching = exact.length ? exact : currentItems.filter(row => contains(row.materialName, item.material))
+      const amount = requestedQuantity(original, item.quantity, item.unit)
+      if (matching.length !== 1 || !amount || quantityUpdates.has(matching[0].id)) {
+        return { action: 'cart_supplier', outcome: 'needs_clarification',
+          jawaban: 'Saya belum bisa mencocokkan satu jumlah akhir untuk “' + item.material
+            + '”. Sebut nama bahan sesuai keranjang dan satu jumlah yang jelas. Keranjang belum berubah.' }
+      }
+      quantityUpdates.set(matching[0].id, amount)
+    }
+    for (const { itemId, supplierId, shop } of verified) {
       await tx.chatCartItem.update({ where: { id: itemId },
-        data: { supplierId, supplierName: store.nama, supplierPublic: false } })
+        data: { supplierId, supplierName: shop!.Toko.nama, supplierPublic: false } })
+    }
+    for (const [id, amount] of quantityUpdates) {
+      await tx.chatCartItem.update({ where: { id }, data: amount })
     }
     const current = await changedCart(tx, cart.id)
+    if (quantityUpdates.size) {
+      const changed = current.items.filter(item => quantityUpdates.has(item.id)
+        || offer.choices.some(choice => choice.itemId === item.id))
+      const missing = changed.filter(item => !item.supplierName).map(item => item.materialName)
+      const nextStep = missing.length
+        ? '\n\nSupplier masih belum dipilih untuk ' + new Intl.ListFormat('id').format(missing) + '.'
+        : ''
+      return { action: 'cart_supplier', outcome: 'cart_updated',
+        jawaban: 'Jumlah akhir dan supplier yang tersedia sudah diperbarui.\n\n'
+          + changed.map(itemLabel).join('\n') + nextStep,
+        cart: snapshot(current, conversationId) }
+    }
     return { action: 'cart_supplier', outcome: 'cart_updated',
       jawaban: 'Supplier rekomendasi sudah dipilih.\n\n' + cartText(current) + askSupplier(current),
       cart: snapshot(current, conversationId) }
@@ -262,14 +322,19 @@ export async function setCartSupplier(userId: number, conversationId: string, ma
       return reply(matches.length ? 'Ada beberapa item dengan nama bahan itu. Hapus atau gabungkan item dulu.'
         : 'Bahan itu belum ada di keranjang. Sebutkan nama bahan sesuai isi keranjang.')
     }
-    const supplier = await tx.toko.findFirst({
-      where: { nama: { equals: clean(supplierName), mode: 'insensitive' }, status: true },
-      select: { id: true, nama: true },
-    })
-    if (!supplier) return reply('Supplier belum ditemukan. Gunakan nama toko persis seperti di rekomendasi.')
     const item = matches[0]
     const linked = item.materialId === null ? (await materialChoices(tx, item.materialName))
       .find(row => words(row.nama) === words(item.materialName)) : undefined
+    const materialId = item.materialId ?? linked?.id
+    if (materialId == null) return reply('Cocokkan bahan dengan Master Bahan dulu sebelum memilih supplier.')
+    const supplier = await tx.toko.findFirst({
+      where: { nama: { equals: clean(supplierName), mode: 'insensitive' }, ...eligibleSupplier(),
+        BahanToko: { some: { bahanId: materialId, BahanBaku: { aktif: true } } } },
+      select: { id: true, nama: true, ai: { select: { profilPublik: true } } },
+    })
+    if (!supplier || !approvedMaterial(supplier.ai?.profilPublik ?? null, materialId)) {
+      return reply('Toko itu belum terdaftar sebagai supplier yang sesuai untuk bahan ini. Coba pilih dari rekomendasi.')
+    }
     await tx.chatCartItem.update({
       where: { id: item.id },
       data: { supplierId: supplier.id, supplierName: supplier.nama, supplierPublic: false,
@@ -289,7 +354,7 @@ export async function prepareCartTelegram(userId: number, conversationId: string
   const cart = await readCart(userId, conversationId)
   if (!cart?.items.length) return { action: 'cart_telegram', outcome: 'needs_clarification',
     jawaban: 'Keranjang masih kosong.', cart: snapshot(cart, conversationId) }
-  const preview = telegramPreviewText(cartText(cart))
+  const preview = telegramPreviewText(shoppingTelegram(cart.items))
   if (preview.length > 4000) return { action: 'cart_telegram', outcome: 'needs_clarification',
     jawaban: 'Ringkasan keranjang melebihi 4.000 karakter. Kurangi isi keranjang sebelum membuat pratinjau.' }
   if (process.env.SULTAF_TELEGRAM_PREVIEW_ONLY === '1') {

@@ -17,7 +17,17 @@ const store = { id: 1, tokoId: 4, publicId: 'JOG-01', toko: { nama: 'Toko publik
   tanggalAkses: new Date('2026-12-10'), linkToko: 'https://example.org/profile', urlRating: 'https://example.org/rating',
   llmRingkasan: { strengths: ['kualitas'], cautions: ['pengiriman'] }, nlpRingkasan: { aspectCounts: { kualitas: 2 } } }
 globalThis.testPrisma = { tokoAI: { findMany: async () => [store] },
-  bahanToko: { findFirst: async args => { assert.equal(args.where.Toko.status, true); return { Toko: { id: 1, nama: 'Supplier aktif' } } } } }
+  bahanToko: { findMany: async args => {
+    assert.equal(args.where.Toko.status, true)
+    assert.equal(args.where.BahanBaku.aktif, true)
+    assert.deepEqual(args.where.Toko.ai.is.statusVerifikasi.in, ['OPERATIONAL'])
+    return [
+      { harga: 2000, Toko: { id: 2, nama: 'Toko dengan rating tanpa sumber', ai: {
+        statusVerifikasi:'OPERATIONAL', ratingPublik:5, jumlahPenilaian:50, urlRating:null, tanggalAkses:null } } },
+      { harga: 1000, Toko: { id: 1, nama: 'Supplier aktif', ai: {
+        statusVerifikasi:'OPERATIONAL', ratingPublik:4.2, jumlahPenilaian:12, urlRating:'https://example.org/rating', tanggalAkses:null } } },
+    ]
+  } } }
 await writeFile(join(folder, 'prisma.mjs'), 'export const prisma = globalThis.testPrisma')
 process.env.GENAI_CONTEXT_DIR = join(folder, 'context')
 process.env.GENAI_SERVICE_URL = 'http://ae.test'
@@ -31,11 +41,6 @@ globalThis.fetch = async (url, options) => {
   assert.equal(options.headers['X-Service-Token'], 'test-only')
   const body = JSON.parse(options.body)
   if (mode === 'offline') throw new Error('Offline')
-  if (url.includes('supplier/grounded')) {
-    assert.equal(body.candidates[0].public_id, 'JOG-01')
-    assert.equal(body.candidates[0].nlp_aspects.kualitas, 2)
-    return Response.json({ selected_ids: ['JOG-FAKE'] })
-  }
   if (mode === 'array') return Response.json([])
   if (mode === 'bad') return Response.json({ action: 'invented', message: 'bad' })
   assert.deepEqual(body.recent_requests, ['cek stok'])
@@ -54,12 +59,15 @@ await assert.rejects(interpret('x', { messages: [] }, 'test', signal), RoutingUn
 assert.equal(calls, 2)
 mode = 'array'; await assert.rejects(callAe('test', {}, 'test', signal), /invalid/)
 mode = 'valid'
-const sourced = await publicCandidates('kambing', 'test', signal)
+const sourced = await publicCandidates('kambing')
 assert.match(sourced, /4,6\/5/); assert.match(sourced, /https:\/\/example.org\/rating/)
-assert.match(sourced, /pengiriman/); assert.doesNotMatch(sourced, /JOG-FAKE/)
-assert.equal(await publicCandidates('kambing', 'test', signal, true), null)
-assert.equal((await recommendCartSupplier('kambing', 1, 'test', signal)).supplierId, 1)
+assert.match(sourced, /pengiriman/); assert.match(sourced, /harga bahan belum tersedia/)
+assert.equal(await publicCandidates('telur ayam'), '')
+delete process.env.SULTAF_LOCAL_DEMO_DATA
+const recommendation = await recommendCartSupplier(1)
+assert.equal(recommendation.supplierId, 1)
+assert.match(recommendation.label, /4,2\/5 dari 12 penilaian/)
 mode = 'offline'
-assert.match(await publicCandidates('kambing', 'test', signal), /Toko publik/)
+assert.match(await publicCandidates('kambing'), /Toko publik/)
 assert.equal(materialUuid(1), materialUuid(1)); assert.notEqual(materialUuid(1), materialUuid(2))
-console.log('PASS adapter: context continuity/isolation, supplier acceptance action, malformed responses, retry, grounded NLP evidence, invented-ID rejection, offline fallback, active suppliers.')
+console.log('PASS adapter: context isolation, supplier acceptance, malformed responses, retry, sourced public evidence without provider, active suppliers.')

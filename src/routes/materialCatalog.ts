@@ -25,6 +25,7 @@ export async function materialCandidates(db: Pick<Prisma.TransactionClient, 'bah
   const exact = rows.filter(row => key(row.nama) === term || key(source(row.id)?.namaDs ?? '') === term)
   if (exact.length) return exact
   const aliases = rows.filter(row => source(row.id)?.aliasNama.some(alias => key(alias) === term))
-  if (aliases.length) return aliases
-  return rows.filter(row => key(row.nama).includes(term) || key(source(row.id)?.namaDs ?? '').includes(term)).slice(0, 6)
+  const contains = (name: string) => (' ' + key(name) + ' ').includes(' ' + term + ' ')
+  const direct = rows.filter(row => contains(row.nama) || contains(source(row.id)?.namaDs ?? ''))
+  return [...new Map([...direct, ...aliases].map(row => [row.id, row])).values()].slice(0,6)
 }
