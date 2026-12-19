@@ -17,14 +17,14 @@ erDiagram
 | --- | --- | --- |
 | id | integer | PK, autoincrement; ID lama dipertahankan |
 | nama | text | wajib, unik |
-| jenis | text | wajib; default database SUPPLIER; POST API tetap mewajibkan field |
+| jenis | text | disimpan sebagai teks; default `SUPPLIER` di database dan ketika tidak dikirim pada POST |
 | telp | text | wajib, default string kosong |
 | status | boolean | default true; false berarti nonaktif |
 | created_at | timestamp(3) | default CURRENT_TIMESTAMP |
 
-GET `/api/toko` mengembalikan array dengan tepat keenam field tersebut. Daftar memuat toko nonaktif untuk pengelolaan. Pilihan bahan/transaksi serta rekomendasi supplier yang bisa dipilih ke keranjang memakai status=true. Hasil direktori publik tidak langsung berarti toko aktif.
+GET `/api/toko` mengembalikan keenam field di atas dan `alamat` opsional dari profil toko. Daftar memuat toko nonaktif untuk pengelolaan. Pilihan bahan/transaksi serta rekomendasi supplier yang bisa dipilih ke keranjang memakai status=true. Hasil direktori publik tidak langsung berarti toko aktif.
 
-POST `/api/toko`: `{ "nama": "Supplier contoh", "jenis": "SUPPLIER", "telp": "", "status": true }`.
+POST `/api/toko` cukup mengirim `{ "nama": "Supplier contoh" }`. Jika tidak dikirim, `jenis` menjadi `SUPPLIER`, `telp` menjadi string kosong, dan `status` menjadi `true`. Jenis yang dikirim secara eksplisit tetap dipakai setelah validasi. Field lama `alamat` dan `linkToko` tidak disimpan oleh POST ini. Kirim kontak sebagai `telp` sesuai kontrak.
 PUT `/api/toko/:id`: minimal satu dari nama/jenis/telp/status; update parsial tidak menghapus kolom lain. `status` harus boolean, bukan 0/1 atau string. Mutasi memerlukan role MANAJEMEN. Nama duplikat menghasilkan 409.
 
 ## TokoAI — metadata dan hasil model
@@ -88,7 +88,7 @@ Gunakan X-API-Key sesuai AI_SUPPLIER_API_KEY. JWT FE saja, key salah, dan tanpa 
 2. Dari image API baru, jalankan `npx prisma migrate deploy`. Migrasi awal tabel kandidat dan migrasi FS untuk harga/Restock/status pesanan tetap disertakan dalam history. Jangan mengeksekusi snapshot schema.sql pada database yang sudah terisi.
 3. Migrasi `20261219010000_toko_ai_relation` berjalan dalam transaksi. Ia berhenti bila nama toko duplikat. Data Toko lama dipindah ke TokoAI, data ulasan dipindah ke UlasanToko, kemudian kolom/tabel AI lama dihapus. ID dan FK Toko tidak berubah. Profil publik lama tetap mempunyai Toko dengan status=false. Telepon numerik lama disalin; URL tetap berada di profil AI. created_at untuk toko lama adalah waktu migrasi karena kolom sebelumnya tidak tersedia.
 4. Pastikan tabel/kolom dan jumlah data sebelum/sesudah sesuai snapshot database sasaran. Angka lokal 44/44/59 adalah bukti tes, bukan target wajib database produksi. Tidak ada seed simulasi yang otomatis dijalankan oleh migrasi.
-5. Jalankan API/FE baru bersama, periksa login/role, daftar toko, pemilih aktif, pesanan/penerimaan, dan endpoint AI dengan key server. Gunakan koleksi Postman terbaru. Endpoint FE harus tepat enam field, tanpa profil/rating/NLP/LLM.
+5. Jalankan API/FE baru bersama, periksa login/role, daftar toko, pemilih aktif, pesanan/penerimaan, dan endpoint AI dengan key server. Gunakan koleksi Postman terbaru. Endpoint FE memakai kontrak ringkas di atas, tanpa objek profil/rating/NLP/LLM.
 
 Jika gagal, rollback transaksi sebelum commit mempertahankan skema lama. Sesudah migrasi committed, kembali ke image lama membutuhkan restore backup database; rollback kode saja tidak cukup. Koordinasikan penulisan setelah rilis agar restore tidak membuang transaksi baru.
 

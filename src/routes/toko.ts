@@ -7,7 +7,7 @@ import { HttpError, parsePositiveInt, validateBody } from '../http.ts'
 type TokoInput = { nama: string; jenis: string; telp: string; status: boolean }
 const tokoSchema = Joi.object<TokoInput>({
   nama: Joi.string().trim().required(),
-  jenis: Joi.string().trim().required(),
+  jenis: Joi.string().trim().default('SUPPLIER'),
   telp: Joi.string().trim().allow('').default(''),
   status: Joi.boolean().strict().default(true),
 })

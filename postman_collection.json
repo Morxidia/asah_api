@@ -117,7 +117,21 @@
           }
         },
         {
-          "name": "Create Toko",
+          "name": "Create Toko (default SUPPLIER)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Toko dibuat dengan jenis SUPPLIER', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.json().jenis).to.eql('SUPPLIER');",
+                  "});"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
@@ -128,7 +142,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nama\": \"Supplier uji\",\n  \"jenis\": \"SUPPLIER\",\n  \"telp\": \"\",\n  \"status\": true\n}"
+              "raw": "{\n  \"nama\": \"Supplier uji {{$timestamp}}\"\n}"
             },
             "url": "{{baseUrl}}/api/toko",
             "auth": {

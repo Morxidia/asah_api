@@ -175,7 +175,7 @@ Chat sudah memiliki adapter AE, konteks per pengguna, rekomendasi supplier bersu
 
 ## Toko FE dan profil AI
 
-GET /api/toko mengirim array `{ id, nama, jenis, telp, status, created_at }`. POST wajib nama/jenis, telp default kosong, status default true. PUT menerima sebagian field (minimal satu); status harus boolean. Nama duplikat memberi 409, input invalid 400, akses tanpa login 401, mutasi non-Manajemen 403. FE terbaru dalam branch integrasi menyesuaikan form, daftar, status dan pemilih supplier aktif.
+`GET /api/toko` mengirim array `{ id, nama, jenis, telp, status, created_at, alamat }`. `POST /api/toko` mewajibkan `nama` dan memakai `SUPPLIER` jika `jenis` tidak dikirim. Default `telp` adalah string kosong dan default `status` adalah `true`. `PUT` menerima perubahan parsial. Jika dikirim, `status` harus boolean. Nama duplikat memberi 409, input invalid 400, akses tanpa login 401, dan mutasi non-Manajemen 403. Lihat [kontrak toko](docs/STORE_AI_SCHEMA.md) untuk format request dan respons.
 
 GET /api/ai/toko?limit=25&offset=0 mengirim `{items,limit,offset}`; limit 1-100. GET /api/ai/toko/:tokoId dan GET /api/ai/toko/publik/:publicId mengirim satu profil beserta rating, NLP/LLM dan ulasan (404 jika tidak ada). Header X-API-Key harus cocok dengan AI_SUPPLIER_API_KEY; tanpa/salah key atau JWT saja memberi 401, key server belum dikonfigurasi 503. Credential ini tidak disimpan di FE. Endpoint /api/ai/kandidat-supplier lama digantikan endpoint baru.
 
